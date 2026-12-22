@@ -19,7 +19,7 @@ case "${TARGET_ARCH}" in
     ;;
   x86_64|x64)
     LO_ARCH="x86_64"
-    LO_DMG_ARCH="x86_64"
+    LO_DMG_ARCH="x86-64"
     ;;
   *)
     echo "Unsupported macOS architecture: ${TARGET_ARCH}" >&2
@@ -35,11 +35,23 @@ LO_SHA_URL="${LO_DMG_URL}.sha256"
 
 mkdir -p "${TEMP_DIR}" "${CONVERTERS_DIR}"
 
-echo "1. Downloading LibreOffice ${LO_VERSION} (${LO_ARCH}) DMG and SHA-256..."
+echo "1. Downloading LibreOffice ${LO_VERSION} (${LO_DMG_ARCH}) DMG and SHA-256..."
 LO_DMG_PATH="${TEMP_DIR}/${LO_DMG_NAME}"
 LO_SHA_PATH="${TEMP_DIR}/${LO_DMG_NAME}.sha256"
-curl -fsSL "${LO_SHA_URL}" -o "${LO_SHA_PATH}"
+
+if ! curl -fsSL "${LO_SHA_URL}" -o "${LO_SHA_PATH}"; then
+  echo "Error: Failed to download LibreOffice SHA-256 checksum." >&2
+  echo "  Version:      ${LO_VERSION}" >&2
+  echo "  Architecture: ${TARGET_ARCH} (dir=${LO_ARCH}, dmg=${LO_DMG_ARCH})" >&2
+  echo "  URL:          ${LO_SHA_URL}" >&2
+  exit 1
+fi
+
 EXPECTED_HASH="$(awk '{print tolower($1)}' "${LO_SHA_PATH}")"
+if [[ ! "${EXPECTED_HASH}" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "Error: Invalid SHA-256 checksum content from ${LO_SHA_URL}: '${EXPECTED_HASH}'" >&2
+  exit 1
+fi
 
 if [[ -f "${LO_DMG_PATH}" ]]; then
   ACTUAL_HASH="$(shasum -a 256 "${LO_DMG_PATH}" | awk '{print tolower($1)}')"
@@ -49,7 +61,13 @@ if [[ -f "${LO_DMG_PATH}" ]]; then
 fi
 
 if [[ ! -f "${LO_DMG_PATH}" ]]; then
-  curl -fsSL "${LO_DMG_URL}" -o "${LO_DMG_PATH}"
+  if ! curl -fsSL "${LO_DMG_URL}" -o "${LO_DMG_PATH}"; then
+    echo "Error: Failed to download LibreOffice DMG." >&2
+    echo "  Version:      ${LO_VERSION}" >&2
+    echo "  Architecture: ${TARGET_ARCH} (dir=${LO_ARCH}, dmg=${LO_DMG_ARCH})" >&2
+    echo "  URL:          ${LO_DMG_URL}" >&2
+    exit 1
+  fi
 fi
 
 ACTUAL_HASH="$(shasum -a 256 "${LO_DMG_PATH}" | awk '{print tolower($1)}')"
@@ -94,8 +112,12 @@ while IFS= read -r dep; do
 done < <(otool -L "${PDFTOPPM_BIN}" | awk 'NR>1 {print $1}')
 
 echo "4. Verifying staged macOS executables..."
-test -x "${LIBREOFFICE_DIR}/LibreOffice.app/Contents/MacOS/soffice"
-test -x "${POPPLER_DIR}/bin/pdftoppm"
+SOFFICE_BIN="${LIBREOFFICE_DIR}/LibreOffice.app/Contents/MacOS/soffice"
+PDFTOPPM_BIN_STAGED="${POPPLER_DIR}/bin/pdftoppm"
+test -x "${SOFFICE_BIN}"
+test -x "${PDFTOPPM_BIN_STAGED}"
+file "${SOFFICE_BIN}"
+file "${PDFTOPPM_BIN_STAGED}"
 
 rm -rf "${TEMP_DIR}"
 echo "Success! Bundled macOS converters staged at ${CONVERTERS_DIR}"
