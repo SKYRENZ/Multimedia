@@ -478,3 +478,76 @@ export interface StartPresentationPayload {
 
 export type PresentationActionResult =
   { ok: true; state: PresentationState } | { ok: false; error: string; state: PresentationState }
+
+export const DEFAULT_PRESENTATION_CATEGORIES = [
+  'Worship',
+  'Announcement',
+  'Scripture',
+  'Youth',
+  'Special Events',
+  'General'
+] as const
+
+export type PresentationStorageStatus = 'loading' | 'ready' | 'load-failed' | 'corrupted'
+
+export type PresentationSaveStatus = 'idle' | 'unsaved' | 'saving' | 'saved' | 'failed'
+
+export interface SavedPresentationMeta {
+  id: string
+  name: string
+  description: string
+  category: string
+  tags: string[]
+  favorite: boolean
+  createdAt: number
+  updatedAt: number
+  slideCount: number
+  hasThumbnail: boolean
+  schemaVersion: number
+}
+
+export interface SavedPresentationRecord extends SavedPresentationMeta {
+  slides: Slide[]
+  presentationStyle?: SlideStyle
+}
+
+export interface PresentationLibrarySnapshot {
+  status: PresentationStorageStatus
+  presentations: SavedPresentationMeta[]
+  categories: string[]
+  error: string | null
+  backupAvailable: boolean
+}
+
+export interface SavePresentationInput {
+  id?: string
+  name: string
+  description?: string
+  category: string
+  tags?: string[]
+  favorite?: boolean
+  slides: Slide[]
+  presentationStyle?: SlideStyle
+  thumbnailDataUrl?: string | null
+}
+
+export interface UpdatePresentationMetaPatch {
+  name?: string
+  description?: string
+  category?: string
+  tags?: string[]
+  favorite?: boolean
+}
+
+export interface PresentationLibraryActionResult {
+  ok: boolean
+  presentation?: SavedPresentationMeta
+  snapshot?: PresentationLibrarySnapshot
+  error?: string
+}
+
+export interface LoadSavedPresentationResult {
+  ok: boolean
+  record?: SavedPresentationRecord
+  error?: string
+}

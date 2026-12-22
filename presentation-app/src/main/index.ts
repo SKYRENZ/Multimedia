@@ -10,17 +10,20 @@ import { BibleManager } from './BibleManager'
 import { SettingsManager } from './SettingsManager'
 import { PptxImportManager } from './PptxImportManager'
 import { ThemeManager } from './ThemeManager'
+import { PresentationLibraryManager } from './PresentationLibraryManager'
 import { debugManager } from './DebugManager'
 import { IPC_CHANNELS } from '../shared/ipc'
 import type {
   AppSettings,
   MediaAssetPatch,
   OutputMode,
+  SavePresentationInput,
   Slide,
   SlideStyle,
   Song,
   StageDisplaySyncPayload,
-  StartPresentationPayload
+  StartPresentationPayload,
+  UpdatePresentationMetaPatch
 } from '../shared/types'
 
 MediaManager.registerScheme()
@@ -34,6 +37,7 @@ const bibleManager = new BibleManager()
 const settingsManager = new SettingsManager()
 const pptxImportManager = new PptxImportManager()
 const themeManager = new ThemeManager()
+const presentationLibraryManager = new PresentationLibraryManager()
 
 function createWindow(): void {
   const appIcon = nativeImage.createFromPath(icon)
@@ -167,6 +171,41 @@ function registerIpcHandlers(): void {
     return pptxImportManager.saveActiveDeck(slides)
   })
 
+  ipcMain.handle(IPC_CHANNELS.PRES_LIB_GET_SNAPSHOT, () => {
+    return presentationLibraryManager.getSnapshot()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PRES_LIB_LOAD, (_event, presentationId: string) => {
+    return presentationLibraryManager.loadPresentation(presentationId)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PRES_LIB_SAVE, (_event, input: SavePresentationInput) => {
+    return presentationLibraryManager.savePresentation(input)
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.PRES_LIB_UPDATE_META,
+    (_event, presentationId: string, patch: UpdatePresentationMetaPatch) => {
+      return presentationLibraryManager.updateMeta(presentationId, patch)
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.PRES_LIB_DUPLICATE, (_event, presentationId: string) => {
+    return presentationLibraryManager.duplicatePresentation(presentationId)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PRES_LIB_DELETE, (_event, presentationId: string) => {
+    return presentationLibraryManager.deletePresentation(presentationId)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PRES_LIB_CREATE_CATEGORY, (_event, name: string) => {
+    return presentationLibraryManager.createCategory(name)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PRES_LIB_GET_REFERENCED_MEDIA, () => {
+    return presentationLibraryManager.getAllReferencedMediaIds()
+  })
+
   ipcMain.handle(IPC_CHANNELS.THEMES_GET, () => {
     return themeManager.getCatalog()
   })
@@ -206,13 +245,18 @@ function registerIpcHandlers(): void {
     }
   )
 
-  ipcMain.handle(IPC_CHANNELS.MEDIA_DELETE, (_event, assetId: string, referencedIds: string[]) => {
-    return mediaManager.deleteAsset(
-      assetId,
-      referencedIds,
-      presentationManager.getState().activeSlide
-    )
-  })
+  ipcMain.handle(
+    IPC_CHANNELS.MEDIA_DELETE,
+    async (_event, assetId: string, referencedIds: string[]) => {
+      const libraryReferenced = await presentationLibraryManager.getAllReferencedMediaIds()
+      const combinedRefs = Array.from(new Set([...referencedIds, ...libraryReferenced]))
+      return mediaManager.deleteAsset(
+        assetId,
+        combinedRefs,
+        presentationManager.getState().activeSlide
+      )
+    }
+  )
 
   ipcMain.handle(IPC_CHANNELS.MEDIA_CREATE_COLLECTION, (_event, name: string) => {
     return mediaManager.createCollection(name)
@@ -303,9 +347,11 @@ app.whenReady().then(async () => {
 
   await mediaManager.initialize()
   await pptxImportManager.initialize()
+  await presentationLibraryManager.initialize()
   mediaManager.setPptxResolver((kind, id, slideNum) =>
     pptxImportManager.resolveSlideFilePath(kind, id, slideNum)
   )
+  mediaManager.setLibraryThumbResolver((id) => presentationLibraryManager.resolveThumbnailPath(id))
   await songManager.initialize()
   await bibleManager.initialize()
   await settingsManager.initialize()

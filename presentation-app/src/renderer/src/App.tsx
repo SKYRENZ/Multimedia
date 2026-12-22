@@ -7,6 +7,7 @@ import type {
   OutputConnectionStatus,
   OutputMode,
   PresentationState,
+  SavedPresentationRecord,
   ShortcutMap,
   Slide,
   SlideType,
@@ -16,6 +17,7 @@ import { useSlideStore } from './store/slideStore'
 import { useSongStore } from './store/songStore'
 import { useMediaStore } from './store/mediaStore'
 import { useThemeStore } from './store/themeStore'
+import { usePresentationLibraryStore } from './store/presentationLibraryStore'
 import { useDebugStore } from './store/debugStore'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { generateSlidesFromSong } from './utils/songSlides'
@@ -23,12 +25,15 @@ import { TopToolbar, type AppView } from './components/TopToolbar'
 import { SlideSidebar } from './components/SlideSidebar'
 import { SlideWorkspace } from './components/SlideWorkspace'
 import { SlidePropertiesPanel } from './components/SlidePropertiesPanel'
+import { PresentationLibraryView } from './components/PresentationLibraryView'
 import { SongLibraryView } from './components/SongLibraryView'
 import { BibleView } from './components/BibleView'
 import { MediaLibraryView } from './components/MediaLibraryView'
 import { ShortcutSettingsModal } from './components/ShortcutSettingsModal'
 import { ImportPresentationModal } from './components/ImportPresentationModal'
 import { StyleEditorModal } from './components/StyleEditorModal'
+import { SavePresentationModal } from './components/SavePresentationModal'
+import { UnsavedChangesModal } from './components/UnsavedChangesModal'
 import { DebugPanel } from './components/DebugPanel'
 import { StatusBar } from './components/StatusBar'
 import { PresentationOutput } from './components/PresentationOutput'
@@ -100,6 +105,20 @@ function OperatorApp(): React.JSX.Element {
   const presentationStyle = useSlideStore((s) => s.presentationStyle)
   const resetSlideStyle = useSlideStore((s) => s.resetSlideStyle)
 
+  const loadLibrary = usePresentationLibraryStore((s) => s.loadLibrary)
+  const libraryCategories = usePresentationLibraryStore((s) => s.categories)
+  const activePresentationMeta = usePresentationLibraryStore((s) => s.activePresentationMeta)
+  const isLibraryDirty = usePresentationLibraryStore((s) => s.isDirty)
+  const librarySaveStatus = usePresentationLibraryStore((s) => s.saveStatus)
+  const markLibraryDirty = usePresentationLibraryStore((s) => s.markDirty)
+  const setActivePresentation = usePresentationLibraryStore((s) => s.setActivePresentation)
+  const saveNewPresentation = usePresentationLibraryStore((s) => s.saveNewPresentation)
+  const saveCurrentPresentation = usePresentationLibraryStore((s) => s.saveCurrentPresentation)
+  const saveAsPresentation = usePresentationLibraryStore((s) => s.saveAsPresentation)
+  const createPresentationCategory = usePresentationLibraryStore((s) => s.createCategory)
+  const scheduleLibraryAutosave = usePresentationLibraryStore((s) => s.scheduleAutosave)
+  const flushLibraryPendingSave = usePresentationLibraryStore((s) => s.flushPendingSave)
+
   const [activeView, setActiveView] = useState<AppView>('presentation')
   const [displays, setDisplays] = useState<DisplayInfo[]>([])
   const [selectedDisplayId, setSelectedDisplayId] = useState<number | null>(null)
@@ -115,6 +134,11 @@ function OperatorApp(): React.JSX.Element {
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false)
   const [importModalOpen, setImportModalOpen] = useState(false)
   const [themeModalOpen, setThemeModalOpen] = useState(false)
+  const [saveModalMode, setSaveModalMode] = useState<'save' | 'save-as' | null>(null)
+  const [pendingSwitchAction, setPendingSwitchAction] = useState<
+    { type: 'open'; record: SavedPresentationRecord } | { type: 'new' } | null
+  >(null)
+  const [saveNotice, setSaveNotice] = useState<string | null>(null)
   const [deckLoaded, setDeckLoaded] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [isPreviewOverflowing, setIsPreviewOverflowing] = useState(false)
@@ -122,6 +146,12 @@ function OperatorApp(): React.JSX.Element {
   const lastRevisionRef = useRef(0)
   const pendingLiveUpdatesRef = useRef(0)
   const settingsRef = useRef(settings)
+  const skipNextDirtyRef = useRef(true)
+  const latestDeckRef = useRef({ slides, presentationStyle })
+
+  useEffect(() => {
+    latestDeckRef.current = { slides, presentationStyle }
+  }, [slides, presentationStyle])
 
   useEffect(() => {
     settingsRef.current = settings
@@ -183,9 +213,11 @@ function OperatorApp(): React.JSX.Element {
     void loadMediaCatalog()
     void loadSongs()
     void loadThemes()
+    void loadLibrary()
     window.api.loadActiveDeck().then((savedDeck) => {
       if (active) {
         if (Array.isArray(savedDeck) && savedDeck.length > 0) {
+          skipNextDirtyRef.current = true
           replaceSlides(savedDeck)
         }
         setDeckLoaded(true)
@@ -201,6 +233,10 @@ function OperatorApp(): React.JSX.Element {
 
     const handleBeforeUnload = (): void => {
       void flushPendingSaves()
+      void flushLibraryPendingSave(
+        latestDeckRef.current.slides,
+        latestDeckRef.current.presentationStyle ?? undefined
+      )
     }
     window.addEventListener('beforeunload', handleBeforeUnload)
 
@@ -210,16 +246,33 @@ function OperatorApp(): React.JSX.Element {
       unsubscribeDisplays()
       unsubscribePresentation()
     }
-  }, [applyMainState, flushPendingSaves, loadMediaCatalog, loadSongs, loadThemes, replaceSlides])
+  }, [
+    applyMainState,
+    flushLibraryPendingSave,
+    flushPendingSaves,
+    loadLibrary,
+    loadMediaCatalog,
+    loadSongs,
+    loadThemes,
+    replaceSlides
+  ])
 
-  // Persist active deck (including imported PPTX slides) across restarts
+  // Persist active deck & trigger debounced autosave for opened saved presentations
   useEffect(() => {
     if (!deckLoaded) return
     const timer = setTimeout(() => {
       void window.api.saveActiveDeck(slides)
     }, 400)
+
+    if (skipNextDirtyRef.current) {
+      skipNextDirtyRef.current = false
+    } else {
+      markLibraryDirty()
+      scheduleLibraryAutosave(slides, presentationStyle ?? undefined)
+    }
+
     return () => clearTimeout(timer)
-  }, [slides, deckLoaded])
+  }, [slides, presentationStyle, deckLoaded, markLibraryDirty, scheduleLibraryAutosave])
 
   const selectedIndex = useMemo(
     () => slides.findIndex((slide) => slide.id === selectedSlideId),
@@ -435,6 +488,25 @@ function OperatorApp(): React.JSX.Element {
       <TopToolbar
         activeView={activeView}
         onChangeView={setActiveView}
+        activePresentationName={activePresentationMeta?.name ?? null}
+        saveStatus={librarySaveStatus}
+        onSavePresentation={async () => {
+          if (activePresentationMeta) {
+            const res = await saveCurrentPresentation(slides, presentationStyle ?? undefined)
+            if (res.ok) {
+              setSaveNotice(`Saved "${activePresentationMeta.name}"`)
+              setTimeout(() => setSaveNotice(null), 2500)
+            } else if (res.error) {
+              setErrorMessage(res.error)
+            }
+          } else {
+            setSaveModalMode('save')
+          }
+        }}
+        onSaveAsPresentation={() => setSaveModalMode('save-as')}
+        onRetrySavePresentation={() => {
+          void saveCurrentPresentation(slides, presentationStyle ?? undefined)
+        }}
         displays={displays}
         selectedDisplayId={selectedDisplayId}
         hasSelectedSlide={selectedSlide !== null || liveSlideSnapshot !== null}
@@ -516,6 +588,43 @@ function OperatorApp(): React.JSX.Element {
             />
           )}
         </main>
+      ) : activeView === 'library' ? (
+        <PresentationLibraryView
+          onOpenPresentation={(record) => {
+            if (isLibraryDirty && slides.length > 0 && activePresentationMeta?.id !== record.id) {
+              setPendingSwitchAction({ type: 'open', record })
+              return
+            }
+            skipNextDirtyRef.current = true
+            replaceSlides(record.slides, record.presentationStyle ?? null)
+            setActivePresentation(record)
+            setActiveView('presentation')
+          }}
+          onCreateNewPresentation={() => {
+            if (isLibraryDirty && slides.length > 0) {
+              setPendingSwitchAction({ type: 'new' })
+              return
+            }
+            skipNextDirtyRef.current = true
+            replaceSlides([], null)
+            setActivePresentation(null)
+            setActiveView('presentation')
+          }}
+          onSaveCurrentPresentation={() => {
+            if (activePresentationMeta) {
+              void saveCurrentPresentation(slides, presentationStyle ?? undefined).then((res) => {
+                if (res.ok) {
+                  setSaveNotice(`Saved "${activePresentationMeta.name}"`)
+                  setTimeout(() => setSaveNotice(null), 2500)
+                } else if (res.error) {
+                  setErrorMessage(res.error)
+                }
+              })
+            } else {
+              setSaveModalMode('save')
+            }
+          }}
+        />
       ) : activeView === 'songs' ? (
         <SongLibraryView
           hasGeneratedSlidesForSong={hasGeneratedSlidesForSong}
@@ -541,6 +650,90 @@ function OperatorApp(): React.JSX.Element {
         initialScope="presentation"
         onClose={() => setThemeModalOpen(false)}
       />
+
+      {saveModalMode && (
+        <SavePresentationModal
+          mode={saveModalMode}
+          categories={libraryCategories}
+          initialName={activePresentationMeta?.name ?? ''}
+          initialDescription={activePresentationMeta?.description ?? ''}
+          initialCategory={activePresentationMeta?.category ?? 'Worship'}
+          initialTags={activePresentationMeta?.tags ?? []}
+          onCreateCategory={createPresentationCategory}
+          onSubmit={async (data) => {
+            const res =
+              saveModalMode === 'save-as'
+                ? await saveAsPresentation({
+                    ...data,
+                    slides,
+                    presentationStyle: presentationStyle ?? undefined
+                  })
+                : await saveNewPresentation({
+                    ...data,
+                    slides,
+                    presentationStyle: presentationStyle ?? undefined
+                  })
+            if (!res.ok) {
+              throw new Error(res.error ?? 'Failed to save presentation.')
+            }
+            setSaveModalMode(null)
+            if (res.presentation) {
+              setSaveNotice(`Saved "${res.presentation.name}" to Library`)
+              setTimeout(() => setSaveNotice(null), 2500)
+            }
+          }}
+          onClose={() => setSaveModalMode(null)}
+        />
+      )}
+
+      {pendingSwitchAction && (
+        <UnsavedChangesModal
+          presentationName={activePresentationMeta?.name ?? 'Current Presentation'}
+          onCancel={() => setPendingSwitchAction(null)}
+          onDiscardAndContinue={() => {
+            const action = pendingSwitchAction
+            setPendingSwitchAction(null)
+            skipNextDirtyRef.current = true
+            if (action.type === 'open') {
+              replaceSlides(action.record.slides, action.record.presentationStyle ?? null)
+              setActivePresentation(action.record)
+            } else {
+              replaceSlides([], null)
+              setActivePresentation(null)
+            }
+            setActiveView('presentation')
+          }}
+          onSaveAndContinue={async () => {
+            const action = pendingSwitchAction
+            if (activePresentationMeta) {
+              const res = await saveCurrentPresentation(slides, presentationStyle ?? undefined)
+              if (!res.ok) {
+                setErrorMessage(res.error ?? 'Failed to save presentation.')
+                return
+              }
+              setPendingSwitchAction(null)
+              skipNextDirtyRef.current = true
+              if (action.type === 'open') {
+                replaceSlides(action.record.slides, action.record.presentationStyle ?? null)
+                setActivePresentation(action.record)
+              } else {
+                replaceSlides([], null)
+                setActivePresentation(null)
+              }
+              setActiveView('presentation')
+            } else {
+              setPendingSwitchAction(null)
+              setSaveModalMode('save')
+            }
+          }}
+        />
+      )}
+
+      {saveNotice && (
+        <div className="fixed right-4 bottom-10 z-50 rounded-md border border-emerald-500/40 bg-emerald-950/90 px-3 py-2 text-xs font-medium text-emerald-200 shadow-lg">
+          {saveNotice}
+        </div>
+      )}
 
       <ImportPresentationModal
         isOpen={importModalOpen}

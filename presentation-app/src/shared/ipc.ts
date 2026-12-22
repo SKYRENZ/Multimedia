@@ -9,6 +9,7 @@ import type {
   DisplayInfo,
   ImportMediaResult,
   ImportedPresentationMeta,
+  LoadSavedPresentationResult,
   MainDebugSnapshot,
   MediaAssetPatch,
   MediaCatalogResult,
@@ -18,7 +19,10 @@ import type {
   PptxImportPreviewResult,
   PptxImportProgress,
   PresentationActionResult,
+  PresentationLibraryActionResult,
+  PresentationLibrarySnapshot,
   PresentationState,
+  SavePresentationInput,
   SaveSongResult,
   Slide,
   SlideStyle,
@@ -28,7 +32,8 @@ import type {
   StageDisplayState,
   StageDisplaySyncPayload,
   StartPresentationPayload,
-  ThemeCatalogSnapshot
+  ThemeCatalogSnapshot,
+  UpdatePresentationMetaPatch
 } from './types'
 
 export const IPC_CHANNELS = {
@@ -56,6 +61,14 @@ export const IPC_CHANNELS = {
   PPTX_PROGRESS: 'pptx:progress',
   DECK_LOAD: 'deck:load',
   DECK_SAVE: 'deck:save',
+  PRES_LIB_GET_SNAPSHOT: 'pres-lib:get-snapshot',
+  PRES_LIB_LOAD: 'pres-lib:load',
+  PRES_LIB_SAVE: 'pres-lib:save',
+  PRES_LIB_UPDATE_META: 'pres-lib:update-meta',
+  PRES_LIB_DUPLICATE: 'pres-lib:duplicate',
+  PRES_LIB_DELETE: 'pres-lib:delete',
+  PRES_LIB_CREATE_CATEGORY: 'pres-lib:create-category',
+  PRES_LIB_GET_REFERENCED_MEDIA: 'pres-lib:get-referenced-media',
   THEMES_GET: 'themes:get',
   THEMES_SAVE_PRESET: 'themes:save-preset',
   THEMES_RENAME_PRESET: 'themes:rename-preset',
@@ -108,6 +121,19 @@ export interface PresentationApi {
   onPptxImportProgress: (callback: (progress: PptxImportProgress) => void) => () => void
   loadActiveDeck: () => Promise<Slide[]>
   saveActiveDeck: (slides: Slide[]) => Promise<void>
+  getPresentationLibrarySnapshot: () => Promise<PresentationLibrarySnapshot>
+  loadSavedPresentation: (presentationId: string) => Promise<LoadSavedPresentationResult>
+  savePresentationToLibrary: (
+    input: SavePresentationInput
+  ) => Promise<PresentationLibraryActionResult>
+  updateSavedPresentationMeta: (
+    presentationId: string,
+    patch: UpdatePresentationMetaPatch
+  ) => Promise<PresentationLibraryActionResult>
+  duplicateSavedPresentation: (presentationId: string) => Promise<PresentationLibraryActionResult>
+  deleteSavedPresentation: (presentationId: string) => Promise<PresentationLibraryActionResult>
+  createPresentationCategory: (name: string) => Promise<PresentationLibraryActionResult>
+  getLibraryReferencedMediaIds: () => Promise<string[]>
   getThemeCatalog: () => Promise<ThemeCatalogSnapshot>
   saveStylePreset: (name: string, style: SlideStyle) => Promise<ThemeCatalogSnapshot>
   renameStylePreset: (presetId: string, name: string) => Promise<ThemeCatalogSnapshot>

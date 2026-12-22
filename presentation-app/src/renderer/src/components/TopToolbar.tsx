@@ -1,13 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
-import type { DisplayInfo, OutputMode, ShortcutMap, SlideType } from '@shared/types'
+import type {
+  DisplayInfo,
+  OutputMode,
+  PresentationSaveStatus,
+  ShortcutMap,
+  SlideType
+} from '@shared/types'
 import { formatShortcutCode } from '../hooks/useKeyboardShortcuts'
 import selahLogo from '../assets/selah-logo.png'
 
-export type AppView = 'presentation' | 'songs' | 'bible' | 'media'
+export type AppView = 'presentation' | 'library' | 'songs' | 'bible' | 'media'
 
 interface TopToolbarProps {
   activeView: AppView
   onChangeView: (view: AppView) => void
+  activePresentationName: string | null
+  saveStatus: PresentationSaveStatus
+  onSavePresentation: () => void
+  onSaveAsPresentation: () => void
+  onRetrySavePresentation: () => void
   displays: DisplayInfo[]
   selectedDisplayId: number | null
   hasSelectedSlide: boolean
@@ -34,6 +45,11 @@ interface TopToolbarProps {
 export function TopToolbar({
   activeView,
   onChangeView,
+  activePresentationName,
+  saveStatus,
+  onSavePresentation,
+  onSaveAsPresentation,
+  onRetrySavePresentation,
   displays,
   selectedDisplayId,
   hasSelectedSlide,
@@ -104,6 +120,7 @@ export function TopToolbar({
           {(
             [
               { id: 'presentation', label: 'Presentation' },
+              { id: 'library', label: 'Library' },
               { id: 'songs', label: 'Songs' },
               { id: 'bible', label: 'Bible' },
               { id: 'media', label: 'Media' }
@@ -125,51 +142,109 @@ export function TopToolbar({
         </nav>
 
         {activeView === 'presentation' && (
-          <div ref={menuRef} className="relative">
+          <div className="flex items-center gap-1.5">
+            <div ref={menuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setMenuOpen((prev) => !prev)}
+                aria-expanded={menuOpen}
+                aria-haspopup="menu"
+                className="shrink-0 cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-zinc-100 hover:bg-zinc-700"
+              >
+                + Slide ▾
+              </button>
+
+              {menuOpen && (
+                <div
+                  role="menu"
+                  className="absolute top-full left-0 z-50 mt-1.5 w-48 rounded-md border border-zinc-700 bg-zinc-900 py-1 shadow-xl"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => handleCreate('blank')}
+                    className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+                  >
+                    Blank Slide
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => handleCreate('text')}
+                    className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+                  >
+                    Text Slide
+                  </button>
+                  <div className="my-1 border-t border-zinc-800" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onSaveAsPresentation()
+                    }}
+                    className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+                  >
+                    Save Presentation As...
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onOpenImportPresentation()
+                    }}
+                    className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-sky-300 hover:bg-zinc-800"
+                  >
+                    Import Presentation (.pptx)
+                  </button>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
-              onClick={() => setMenuOpen((prev) => !prev)}
-              aria-expanded={menuOpen}
-              aria-haspopup="menu"
-              className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs font-medium text-zinc-100 hover:bg-zinc-700"
+              onClick={onSavePresentation}
+              title={
+                activePresentationName
+                  ? `Save "${activePresentationName}"`
+                  : 'Save Presentation to Library'
+              }
+              className="shrink-0 cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-zinc-100 hover:bg-zinc-700"
             >
-              + Slide ▾
+              Save
             </button>
-
-            {menuOpen && (
-              <div
-                role="menu"
-                className="absolute top-full left-0 z-50 mt-1.5 w-36 rounded-md border border-zinc-700 bg-zinc-900 py-1 shadow-xl"
+            {activePresentationName && (
+              <span
+                className={`hidden items-center gap-1.5 rounded px-2 py-1 text-[11px] 2xl:inline-flex ${
+                  saveStatus === 'failed'
+                    ? 'bg-rose-950/60 text-rose-300'
+                    : saveStatus === 'unsaved'
+                      ? 'bg-amber-950/50 text-amber-300'
+                      : 'bg-zinc-800/80 text-zinc-300'
+                }`}
               >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => handleCreate('blank')}
-                  className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
-                >
-                  Blank Slide
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => handleCreate('text')}
-                  className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
-                >
-                  Text Slide
-                </button>
-                <div className="my-1 border-t border-zinc-800" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    onOpenImportPresentation()
-                  }}
-                  className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-sky-300 hover:bg-zinc-800"
-                >
-                  Import Presentation (.pptx)
-                </button>
-              </div>
+                <span className="max-w-[130px] truncate font-medium">{activePresentationName}</span>
+                <span className="text-zinc-500">·</span>
+                <span>
+                  {saveStatus === 'saving'
+                    ? 'Saving...'
+                    : saveStatus === 'unsaved'
+                      ? 'Unsaved'
+                      : saveStatus === 'failed'
+                        ? 'Failed'
+                        : 'Saved'}
+                </span>
+                {saveStatus === 'failed' && (
+                  <button
+                    type="button"
+                    onClick={onRetrySavePresentation}
+                    className="cursor-pointer underline hover:text-white"
+                  >
+                    Retry
+                  </button>
+                )}
+              </span>
             )}
           </div>
         )}
@@ -227,7 +302,7 @@ export function TopToolbar({
           onClick={onGoLive}
           disabled={!canGoLive}
           title={`Go Live (${formatShortcutCode(shortcuts.goLive)})`}
-          className="cursor-pointer rounded-md border border-sky-500/40 bg-sky-600/90 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:border-zinc-800 disabled:bg-zinc-800 disabled:text-zinc-500"
+          className="shrink-0 cursor-pointer rounded-md border border-sky-500/40 bg-sky-600/90 px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:border-zinc-800 disabled:bg-zinc-800 disabled:text-zinc-500"
         >
           Go Live
         </button>

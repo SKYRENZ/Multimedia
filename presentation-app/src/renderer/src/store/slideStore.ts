@@ -102,7 +102,7 @@ interface SlideStoreState {
   styleUndoStack: Slide[][]
   addSlide: (type?: SlideType, inheritedStyle?: SlideStyle) => Slide
   addSlides: (newSlides: Slide[]) => void
-  replaceSlides: (newSlides: Slide[]) => void
+  replaceSlides: (newSlides: Slide[], presentationStyle?: SlideStyle | null) => void
   refreshSongSlides: (song: Song, fallbackStyle?: SlideStyle) => number
   applyStyleToSlides: (params: {
     scope: 'song' | 'presentation'
@@ -186,11 +186,13 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
     }))
   },
 
-  replaceSlides: (newSlides: Slide[]) => {
-    set({
+  replaceSlides: (newSlides: Slide[], presentationStyle?: SlideStyle | null) => {
+    set((state) => ({
       slides: newSlides,
-      selectedSlideId: newSlides[0]?.id ?? null
-    })
+      selectedSlideId: newSlides[0]?.id ?? null,
+      presentationStyle:
+        presentationStyle === undefined ? state.presentationStyle : presentationStyle
+    }))
   },
 
   refreshSongSlides: (song: Song, fallbackStyle?: SlideStyle) => {

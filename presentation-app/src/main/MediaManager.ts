@@ -321,6 +321,7 @@ export class MediaManager {
   private probeWindow: BrowserWindow | null = null
   private pptxResolver:
     ((kind: 'pptx' | 'pptx-thumb', id: string, slideNum: string) => string | null) | null = null
+  private libraryThumbResolver: ((id: string) => string | null) | null = null
   private storageStats: MediaStorageStats = {
     totalMediaBytes: 0,
     imageBytes: 0,
@@ -339,6 +340,7 @@ export class MediaManager {
           standard: true,
           secure: true,
           supportFetchAPI: true,
+          corsEnabled: true,
           stream: true,
           bypassCSP: false
         }
@@ -372,6 +374,10 @@ export class MediaManager {
     resolver: (kind: 'pptx' | 'pptx-thumb', id: string, slideNum: string) => string | null
   ): void {
     this.pptxResolver = resolver
+  }
+
+  public setLibraryThumbResolver(resolver: (id: string) => string | null): void {
+    this.libraryThumbResolver = resolver
   }
 
   public dispose(): void {
@@ -1184,6 +1190,15 @@ export class MediaManager {
           status: 200,
           headers: { 'Content-Type': 'text/html' }
         })
+      }
+
+      if (kind === 'library-thumb' && this.libraryThumbResolver) {
+        const id = parsed.pathname.replace(/^\/+/, '')
+        const resolved = this.libraryThumbResolver(id)
+        if (resolved) {
+          return this.serveStreamedFile(request, resolved, 'image/png')
+        }
+        return new Response('Not Found', { status: 404 })
       }
 
       if ((kind === 'pptx' || kind === 'pptx-thumb') && this.pptxResolver) {

@@ -23,16 +23,15 @@
 - **Offline PowerPoint (.pptx) Import**: Import `.pptx` presentations into static high-resolution slides via local LibreOffice + PDF rasterization with ZIP/macro security checks, aspect-ratio preservation (`4:3` / `16:9`), preview modal, New/Append import modes, and local persistence under `userData/presentations/`.
 - **Phase 8: Advanced Presentation Controls** (Complete)
 - **Slide Transitions**: Per-slide `none`, `fade`, `push`, `wipe`, and `zoom` transitions with configurable duration and direction, dual-layer CSS projector animation in `PresentationOutput`, `prefers-reduced-motion` support, and interactive preview in `SlidePropertiesPanel`.
+- **Presentation Library & Persistent Decks**: Save, organize, search, filter by category/favorites, preview, open, duplicate, rename, and delete reusable slide presentations in `userData/presentations/library/` with first-slide thumbnails, debounced autosave, `.bak` catalog backups, unsaved-changes confirmation, and cross-deck Media Library reference protection.
 
 ## Pending Functionality (Future Phases)
 
 - Multiple text boxes / freeform canvas editing
-- Full presentation deck file saving/loading
 - Audio playback / mixing
 - Cloud sync and authentication
 
 ## Known Limitations
 
 - Video playback relies on Chromium's built-in codecs for MP4 (H.264/AAC) and WebM (VP8/VP9/AV1); unsupported codecs in `.mp4` containers display a playback error without crashing.
-- Active presentation slide decks are held in memory for the current session only.
 - Multi-monitor physical output, bulk video import, Phase 4→7 catalog migration on existing user data, and packaged-build media streaming require manual verification on Windows.

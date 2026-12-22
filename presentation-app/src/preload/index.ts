@@ -7,12 +7,14 @@ import type {
   OutputMode,
   PptxImportProgress,
   PresentationState,
+  SavePresentationInput,
   Slide,
   SlideStyle,
   Song,
   StageDisplayState,
   StageDisplaySyncPayload,
-  StartPresentationPayload
+  StartPresentationPayload,
+  UpdatePresentationMetaPatch
 } from '../shared/types'
 
 const api: PresentationApi = {
@@ -101,6 +103,29 @@ const api: PresentationApi = {
   loadActiveDeck: () => ipcRenderer.invoke(IPC_CHANNELS.DECK_LOAD),
 
   saveActiveDeck: (slides: Slide[]) => ipcRenderer.invoke(IPC_CHANNELS.DECK_SAVE, slides),
+
+  getPresentationLibrarySnapshot: () => ipcRenderer.invoke(IPC_CHANNELS.PRES_LIB_GET_SNAPSHOT),
+
+  loadSavedPresentation: (presentationId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PRES_LIB_LOAD, presentationId),
+
+  savePresentationToLibrary: (input: SavePresentationInput) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PRES_LIB_SAVE, input),
+
+  updateSavedPresentationMeta: (presentationId: string, patch: UpdatePresentationMetaPatch) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PRES_LIB_UPDATE_META, presentationId, patch),
+
+  duplicateSavedPresentation: (presentationId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PRES_LIB_DUPLICATE, presentationId),
+
+  deleteSavedPresentation: (presentationId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PRES_LIB_DELETE, presentationId),
+
+  createPresentationCategory: (name: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PRES_LIB_CREATE_CATEGORY, name),
+
+  getLibraryReferencedMediaIds: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.PRES_LIB_GET_REFERENCED_MEDIA),
 
   getThemeCatalog: () => ipcRenderer.invoke(IPC_CHANNELS.THEMES_GET),
 
