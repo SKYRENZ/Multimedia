@@ -551,3 +551,114 @@ export interface LoadSavedPresentationResult {
   record?: SavedPresentationRecord
   error?: string
 }
+
+export type LibraryImportMode = 'merge' | 'replace'
+
+export interface LibraryTransferProgress {
+  operation: 'export' | 'import'
+  stage: string
+  current: number
+  total: number
+  fileName?: string
+  percent: number
+}
+
+export interface LibraryExportSummary {
+  imageCount: number
+  videoCount: number
+  collectionCount: number
+  favoriteCount: number
+  totalFiles: number
+  estimatedBytes: number
+}
+
+export interface LibraryExportResult {
+  ok: boolean
+  canceled?: boolean
+  filePath?: string
+  exportedFiles?: number
+  totalBytes?: number
+  error?: string
+}
+
+export interface LibraryArchivePreview {
+  ok: boolean
+  canceled?: boolean
+  filePath?: string
+  formatVersion?: number
+  appVersion?: string
+  exportedAt?: number
+  imageCount?: number
+  videoCount?: number
+  collectionCount?: number
+  favoriteCount?: number
+  totalFiles?: number
+  estimatedBytes?: number
+  availableDiskBytes?: number
+  warnings?: string[]
+  error?: string
+}
+
+export interface LibraryImportResult {
+  ok: boolean
+  canceled?: boolean
+  importedCount?: number
+  reusedDuplicates?: number
+  skippedCount?: number
+  failedFiles?: { name: string; reason: string }[]
+  collectionsAdded?: number
+  backupCreated?: boolean
+  catalog?: MediaCatalogSnapshot
+  error?: string
+}
+
+export interface DeckTransferProgress {
+  operation: 'export' | 'import'
+  stage: string
+  current: number
+  total: number
+  percent: number
+}
+
+export interface DeckExportResult {
+  ok: boolean
+  canceled?: boolean
+  filePath?: string
+  slideCount?: number
+  assetCount?: number
+  totalBytes?: number
+  error?: string
+}
+
+export interface DeckArchivePreview {
+  ok: boolean
+  canceled?: boolean
+  filePath?: string
+  formatVersion?: number
+  appVersion?: string
+  exportedAt?: number
+  name?: string
+  description?: string
+  category?: string
+  slideCount?: number
+  songCount?: number
+  imageCount?: number
+  videoCount?: number
+  estimatedBytes?: number
+  availableDiskBytes?: number
+  nameConflict?: boolean
+  suggestedName?: string
+  warnings?: string[]
+  error?: string
+}
+
+export interface DeckImportResult {
+  ok: boolean
+  canceled?: boolean
+  presentation?: SavedPresentationMeta
+  snapshot?: PresentationLibrarySnapshot
+  mediaAssetsImported?: number
+  mediaAssetsReused?: number
+  warnings?: string[]
+  error?: string
+}

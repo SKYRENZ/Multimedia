@@ -2,6 +2,7 @@ import { memo, useMemo, useRef, useState } from 'react'
 import type { MediaAsset, MediaCollection, Slide } from '@shared/types'
 import { useMediaStore } from '../store/mediaStore'
 import { useSlideStore } from '../store/slideStore'
+import { MediaTransferModal } from './MediaTransferModal'
 
 type LibraryFilter = 'all' | 'image' | 'video' | 'favorites' | 'unused' | `col:${string}`
 type SortBy = 'date' | 'name' | 'size' | 'type'
@@ -151,9 +152,12 @@ export function MediaLibraryView({
   const renameCollection = useMediaStore((s) => s.renameCollection)
   const deleteCollection = useMediaStore((s) => s.deleteCollection)
   const clearCache = useMediaStore((s) => s.clearCache)
+  const loadCatalog = useMediaStore((s) => s.loadCatalog)
   const clearNotice = useMediaStore((s) => s.clearNotice)
 
   const slides = useSlideStore((s) => s.slides)
+
+  const [transferModalTab, setTransferModalTab] = useState<'export' | 'import' | null>(null)
 
   const [filter, setFilter] = useState<LibraryFilter>('all')
   const [sortBy, setSortBy] = useState<SortBy>('date')
@@ -481,6 +485,28 @@ export function MediaLibraryView({
             >
               Clear Thumbnail Cache
             </button>
+          </div>
+
+          <div className="space-y-1.5 border-t border-zinc-800 pt-2">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              Library Transfer (.selah)
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setTransferModalTab('export')}
+                className="cursor-pointer rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700"
+              >
+                Export
+              </button>
+              <button
+                type="button"
+                onClick={() => setTransferModalTab('import')}
+                className="cursor-pointer rounded border border-sky-500/40 bg-sky-600/20 px-2 py-1 text-[11px] font-medium text-sky-300 hover:bg-sky-600/30"
+              >
+                Import
+              </button>
+            </div>
           </div>
         </div>
       </aside>
@@ -824,6 +850,16 @@ export function MediaLibraryView({
           </div>
         )}
       </aside>
+
+      {transferModalTab && (
+        <MediaTransferModal
+          initialTab={transferModalTab}
+          onImportComplete={() => {
+            void loadCatalog()
+          }}
+          onClose={() => setTransferModalTab(null)}
+        />
+      )}
     </div>
   )
 }

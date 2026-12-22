@@ -5,10 +5,20 @@ import type {
   BiblePassageResult,
   BibleSearchHit,
   BibleTranslationMeta,
+  DeckArchivePreview,
+  DeckExportResult,
+  DeckImportResult,
+  DeckTransferProgress,
   DeleteSongResult,
   DisplayInfo,
   ImportMediaResult,
   ImportedPresentationMeta,
+  LibraryArchivePreview,
+  LibraryExportResult,
+  LibraryExportSummary,
+  LibraryImportMode,
+  LibraryImportResult,
+  LibraryTransferProgress,
   LoadSavedPresentationResult,
   MainDebugSnapshot,
   MediaAssetPatch,
@@ -69,6 +79,11 @@ export const IPC_CHANNELS = {
   PRES_LIB_DELETE: 'pres-lib:delete',
   PRES_LIB_CREATE_CATEGORY: 'pres-lib:create-category',
   PRES_LIB_GET_REFERENCED_MEDIA: 'pres-lib:get-referenced-media',
+  PRES_DECK_EXPORT: 'pres-deck:export',
+  PRES_DECK_INSPECT: 'pres-deck:inspect',
+  PRES_DECK_IMPORT: 'pres-deck:import',
+  PRES_DECK_TRANSFER_CANCEL: 'pres-deck:transfer-cancel',
+  PRES_DECK_TRANSFER_PROGRESS: 'pres-deck:transfer-progress',
   THEMES_GET: 'themes:get',
   THEMES_SAVE_PRESET: 'themes:save-preset',
   THEMES_RENAME_PRESET: 'themes:rename-preset',
@@ -83,6 +98,12 @@ export const IPC_CHANNELS = {
   MEDIA_RENAME_COLLECTION: 'media:rename-collection',
   MEDIA_DELETE_COLLECTION: 'media:delete-collection',
   MEDIA_CLEAR_CACHE: 'media:clear-cache',
+  MEDIA_EXPORT_SUMMARY: 'media:export-summary',
+  MEDIA_EXPORT_LIBRARY: 'media:export-library',
+  MEDIA_INSPECT_ARCHIVE: 'media:inspect-archive',
+  MEDIA_IMPORT_LIBRARY: 'media:import-library',
+  MEDIA_TRANSFER_CANCEL: 'media:transfer-cancel',
+  MEDIA_TRANSFER_PROGRESS: 'media:transfer-progress',
   SONGS_LIST: 'songs:list',
   SONGS_SAVE: 'songs:save',
   SONGS_DELETE: 'songs:delete',
@@ -134,6 +155,11 @@ export interface PresentationApi {
   deleteSavedPresentation: (presentationId: string) => Promise<PresentationLibraryActionResult>
   createPresentationCategory: (name: string) => Promise<PresentationLibraryActionResult>
   getLibraryReferencedMediaIds: () => Promise<string[]>
+  exportPresentationDeck: (presentationId: string) => Promise<DeckExportResult>
+  inspectDeckArchive: (filePath?: string | null) => Promise<DeckArchivePreview>
+  importDeckArchive: (filePath: string, targetName: string) => Promise<DeckImportResult>
+  cancelDeckTransfer: () => Promise<void>
+  onDeckTransferProgress: (callback: (progress: DeckTransferProgress) => void) => () => void
   getThemeCatalog: () => Promise<ThemeCatalogSnapshot>
   saveStylePreset: (name: string, style: SlideStyle) => Promise<ThemeCatalogSnapshot>
   renameStylePreset: (presetId: string, name: string) => Promise<ThemeCatalogSnapshot>
@@ -148,6 +174,12 @@ export interface PresentationApi {
   renameMediaCollection: (collectionId: string, name: string) => Promise<MediaCatalogResult>
   deleteMediaCollection: (collectionId: string) => Promise<MediaCatalogResult>
   clearMediaCache: (activeAssetIds: string[]) => Promise<MediaCatalogResult>
+  getLibraryExportSummary: () => Promise<LibraryExportSummary>
+  exportMediaLibrary: () => Promise<LibraryExportResult>
+  inspectMediaArchive: (filePath?: string | null) => Promise<LibraryArchivePreview>
+  importMediaLibrary: (filePath: string, mode: LibraryImportMode) => Promise<LibraryImportResult>
+  cancelMediaTransfer: () => Promise<void>
+  onMediaTransferProgress: (callback: (progress: LibraryTransferProgress) => void) => () => void
   listSongs: () => Promise<SongLibraryLoadResult>
   saveSong: (song: Song) => Promise<SaveSongResult>
   deleteSong: (songId: string) => Promise<DeleteSongResult>

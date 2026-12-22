@@ -2,7 +2,10 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import { IPC_CHANNELS, type PresentationApi } from '../shared/ipc'
 import type {
   AppSettings,
+  DeckTransferProgress,
   DisplayInfo,
+  LibraryImportMode,
+  LibraryTransferProgress,
   MediaAssetPatch,
   OutputMode,
   PptxImportProgress,
@@ -127,6 +130,27 @@ const api: PresentationApi = {
   getLibraryReferencedMediaIds: () =>
     ipcRenderer.invoke(IPC_CHANNELS.PRES_LIB_GET_REFERENCED_MEDIA),
 
+  exportPresentationDeck: (presentationId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PRES_DECK_EXPORT, presentationId),
+
+  inspectDeckArchive: (filePath?: string | null) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PRES_DECK_INSPECT, filePath),
+
+  importDeckArchive: (filePath: string, targetName: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PRES_DECK_IMPORT, filePath, targetName),
+
+  cancelDeckTransfer: () => ipcRenderer.invoke(IPC_CHANNELS.PRES_DECK_TRANSFER_CANCEL),
+
+  onDeckTransferProgress: (callback: (progress: DeckTransferProgress) => void) => {
+    const listener = (_event: IpcRendererEvent, progress: DeckTransferProgress): void => {
+      callback(progress)
+    }
+    ipcRenderer.on(IPC_CHANNELS.PRES_DECK_TRANSFER_PROGRESS, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.PRES_DECK_TRANSFER_PROGRESS, listener)
+    }
+  },
+
   getThemeCatalog: () => ipcRenderer.invoke(IPC_CHANNELS.THEMES_GET),
 
   saveStylePreset: (name: string, style: SlideStyle) =>
@@ -163,6 +187,28 @@ const api: PresentationApi = {
 
   deleteMediaCollection: (collectionId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.MEDIA_DELETE_COLLECTION, collectionId),
+
+  getLibraryExportSummary: () => ipcRenderer.invoke(IPC_CHANNELS.MEDIA_EXPORT_SUMMARY),
+
+  exportMediaLibrary: () => ipcRenderer.invoke(IPC_CHANNELS.MEDIA_EXPORT_LIBRARY),
+
+  inspectMediaArchive: (filePath?: string | null) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MEDIA_INSPECT_ARCHIVE, filePath),
+
+  importMediaLibrary: (filePath: string, mode: LibraryImportMode) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MEDIA_IMPORT_LIBRARY, filePath, mode),
+
+  cancelMediaTransfer: () => ipcRenderer.invoke(IPC_CHANNELS.MEDIA_TRANSFER_CANCEL),
+
+  onMediaTransferProgress: (callback: (progress: LibraryTransferProgress) => void) => {
+    const listener = (_event: IpcRendererEvent, progress: LibraryTransferProgress): void => {
+      callback(progress)
+    }
+    ipcRenderer.on(IPC_CHANNELS.MEDIA_TRANSFER_PROGRESS, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.MEDIA_TRANSFER_PROGRESS, listener)
+    }
+  },
 
   clearMediaCache: (activeAssetIds: string[]) =>
     ipcRenderer.invoke(IPC_CHANNELS.MEDIA_CLEAR_CACHE, activeAssetIds),

@@ -914,6 +914,62 @@ export class MediaManager {
     }
   }
 
+  public getTransferPaths(): {
+    baseDir: string
+    imagesDir: string
+    videosDir: string
+    thumbnailsDir: string
+    catalogPath: string
+  } {
+    return {
+      baseDir: this.baseDir,
+      imagesDir: this.imagesDir,
+      videosDir: this.videosDir,
+      thumbnailsDir: this.thumbnailsDir,
+      catalogPath: this.catalogPath
+    }
+  }
+
+  public resolveMediaAssetPath(asset: MediaAsset): string {
+    return this.resolveAssetFilePath(asset)
+  }
+
+  public async applyTransferredLibrary(params: {
+    mode: 'merge' | 'replace'
+    assets: MediaAsset[]
+    collections: MediaCollection[]
+  }): Promise<MediaCatalogSnapshot> {
+    if (params.mode === 'replace') {
+      this.assets = params.assets
+      this.collections = params.collections
+    } else {
+      const existingById = new Map(this.assets.map((a) => [a.id, a]))
+      for (const incoming of params.assets) {
+        const existing = existingById.get(incoming.id)
+        if (existing) {
+          existing.tags = Array.from(new Set([...existing.tags, ...incoming.tags]))
+          existing.collectionIds = Array.from(
+            new Set([...existing.collectionIds, ...incoming.collectionIds])
+          )
+          existing.isFavorite = existing.isFavorite || incoming.isFavorite
+        } else {
+          this.assets.push(incoming)
+          existingById.set(incoming.id, incoming)
+        }
+      }
+      const existingColIds = new Set(this.collections.map((c) => c.id))
+      for (const col of params.collections) {
+        if (!existingColIds.has(col.id)) {
+          this.collections.push(col)
+          existingColIds.add(col.id)
+        }
+      }
+    }
+    await this.saveCatalog()
+    await this.refreshStorageStats()
+    return this.getCatalog()
+  }
+
   public async clearThumbnailCache(activeAssetIds: string[]): Promise<MediaCatalogResult> {
     const protectedIds = new Set(activeAssetIds)
     try {

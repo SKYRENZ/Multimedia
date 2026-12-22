@@ -24,6 +24,8 @@
 - **Phase 8: Advanced Presentation Controls** (Complete)
 - **Slide Transitions**: Per-slide `none`, `fade`, `push`, `wipe`, and `zoom` transitions with configurable duration and direction, dual-layer CSS projector animation in `PresentationOutput`, `prefers-reduced-motion` support, and interactive preview in `SlidePropertiesPanel`.
 - **Presentation Library & Persistent Decks**: Save, organize, search, filter by category/favorites, preview, open, duplicate, rename, and delete reusable slide presentations in `userData/presentations/library/` with first-slide thumbnails, debounced autosave, `.bak` catalog backups, unsaved-changes confirmation, and cross-deck Media Library reference protection.
+- **Portable Media Library Transfer (`.selah`)**: Offline cross-platform export and import of the entire Media Library (images, videos, thumbnails, collections, favorites, tags, and metadata) with streaming ZIP packaging, SHA-256 verification, Merge/Replace modes, and automatic backup on replacement.
+- **Individual Presentation Transfer (`.selahdeck`)**: Export and import individual saved presentations (slides, formatting, transitions, themes, and referenced media/PPTX assets) with preview, SHA-256 deduplication, and duplicate-name conflict handling.
 
 ## Pending Functionality (Future Phases)
 

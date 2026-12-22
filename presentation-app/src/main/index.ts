@@ -5,16 +5,19 @@ import icon from '../../resources/icon.png?asset'
 import { DisplayManager } from './DisplayManager'
 import { PresentationManager } from './PresentationManager'
 import { MediaManager } from './MediaManager'
+import { MediaTransferManager } from './MediaTransferManager'
 import { SongManager } from './SongManager'
 import { BibleManager } from './BibleManager'
 import { SettingsManager } from './SettingsManager'
 import { PptxImportManager } from './PptxImportManager'
 import { ThemeManager } from './ThemeManager'
 import { PresentationLibraryManager } from './PresentationLibraryManager'
+import { PresentationDeckTransferManager } from './PresentationDeckTransferManager'
 import { debugManager } from './DebugManager'
 import { IPC_CHANNELS } from '../shared/ipc'
 import type {
   AppSettings,
+  LibraryImportMode,
   MediaAssetPatch,
   OutputMode,
   SavePresentationInput,
@@ -32,12 +35,18 @@ let mainWindow: BrowserWindow | null = null
 const displayManager = new DisplayManager()
 const presentationManager = new PresentationManager(displayManager, () => mainWindow)
 const mediaManager = new MediaManager()
+const mediaTransferManager = new MediaTransferManager(mediaManager)
 const songManager = new SongManager()
 const bibleManager = new BibleManager()
 const settingsManager = new SettingsManager()
 const pptxImportManager = new PptxImportManager()
 const themeManager = new ThemeManager()
 const presentationLibraryManager = new PresentationLibraryManager()
+const deckTransferManager = new PresentationDeckTransferManager(
+  presentationLibraryManager,
+  mediaManager,
+  pptxImportManager
+)
 
 function createWindow(): void {
   const appIcon = nativeImage.createFromPath(icon)
@@ -206,6 +215,30 @@ function registerIpcHandlers(): void {
     return presentationLibraryManager.getAllReferencedMediaIds()
   })
 
+  ipcMain.handle(IPC_CHANNELS.PRES_DECK_EXPORT, (_event, presentationId: string) => {
+    return deckTransferManager.exportDeckWithDialog(presentationId, mainWindow, (progress) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(IPC_CHANNELS.PRES_DECK_TRANSFER_PROGRESS, progress)
+      }
+    })
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PRES_DECK_INSPECT, (_event, filePath?: string | null) => {
+    return deckTransferManager.inspectDeckArchive(mainWindow, filePath)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PRES_DECK_IMPORT, (_event, filePath: string, targetName: string) => {
+    return deckTransferManager.importDeckArchive(filePath, targetName, (progress) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(IPC_CHANNELS.PRES_DECK_TRANSFER_PROGRESS, progress)
+      }
+    })
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PRES_DECK_TRANSFER_CANCEL, () => {
+    deckTransferManager.cancelActiveTransfer()
+  })
+
   ipcMain.handle(IPC_CHANNELS.THEMES_GET, () => {
     return themeManager.getCatalog()
   })
@@ -275,6 +308,37 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.MEDIA_CLEAR_CACHE, (_event, activeAssetIds: string[]) => {
     return mediaManager.clearThumbnailCache(activeAssetIds)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.MEDIA_EXPORT_SUMMARY, () => {
+    return mediaTransferManager.getExportSummary()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.MEDIA_EXPORT_LIBRARY, () => {
+    return mediaTransferManager.exportWithDialog(mainWindow, (progress) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(IPC_CHANNELS.MEDIA_TRANSFER_PROGRESS, progress)
+      }
+    })
+  })
+
+  ipcMain.handle(IPC_CHANNELS.MEDIA_INSPECT_ARCHIVE, (_event, filePath?: string | null) => {
+    return mediaTransferManager.inspectArchive(mainWindow, filePath)
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.MEDIA_IMPORT_LIBRARY,
+    (_event, filePath: string, mode: LibraryImportMode) => {
+      return mediaTransferManager.importArchive(filePath, mode, (progress) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send(IPC_CHANNELS.MEDIA_TRANSFER_PROGRESS, progress)
+        }
+      })
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.MEDIA_TRANSFER_CANCEL, () => {
+    mediaTransferManager.cancelActiveTransfer()
   })
 
   ipcMain.handle(IPC_CHANNELS.SONGS_LIST, () => {

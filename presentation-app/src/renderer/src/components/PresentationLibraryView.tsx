@@ -1,8 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { SavedPresentationMeta, SavedPresentationRecord } from '@shared/types'
+import type {
+  DeckTransferProgress,
+  SavedPresentationMeta,
+  SavedPresentationRecord
+} from '@shared/types'
 import { usePresentationLibraryStore } from '../store/presentationLibraryStore'
+import { useMediaStore } from '../store/mediaStore'
 import { SlideRenderer } from './SlideRenderer'
 import { SavePresentationModal } from './SavePresentationModal'
+import { DeckTransferModal } from './DeckTransferModal'
 
 type FilterKind = 'all' | 'favorites' | `cat:${string}`
 type SortKey = 'updated' | 'name' | 'slides'
@@ -39,6 +45,7 @@ export function PresentationLibraryView({
   const duplicatePresentation = usePresentationLibraryStore((s) => s.duplicatePresentation)
   const deletePresentation = usePresentationLibraryStore((s) => s.deletePresentation)
   const createCategory = usePresentationLibraryStore((s) => s.createCategory)
+  const loadMediaCatalog = useMediaStore((s) => s.loadCatalog)
 
   const [filter, setFilter] = useState<FilterKind>('all')
   const [searchQuery, setSearchQuery] = useState('')
@@ -55,6 +62,18 @@ export function PresentationLibraryView({
   const [newCategoryInput, setNewCategoryInput] = useState('')
   const [showCategoryInput, setShowCategoryInput] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [actionNotice, setActionNotice] = useState<string | null>(null)
+  const [exportProgress, setExportProgress] = useState<DeckTransferProgress | null>(null)
+  const [importModalPath, setImportModalPath] = useState<string | null | undefined>(undefined)
+
+  useEffect(() => {
+    const unsub = window.api.onDeckTransferProgress((p) => {
+      if (p.operation === 'export') {
+        setExportProgress(p)
+      }
+    })
+    return () => unsub()
+  }, [])
 
   useEffect(() => {
     void loadLibrary()
@@ -175,6 +194,13 @@ export function PresentationLibraryView({
           >
             Save Active Deck
           </button>
+          <button
+            type="button"
+            onClick={() => setImportModalPath(null)}
+            className="w-full cursor-pointer rounded-md border border-sky-500/40 bg-sky-600/15 px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-600/25"
+          >
+            Import (.selahdeck)
+          </button>
         </div>
 
         <div className="space-y-0.5">
@@ -260,7 +286,17 @@ export function PresentationLibraryView({
       </aside>
 
       {/* Center: Search, Sort & Presentation Cards */}
-      <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <section
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          const file = e.dataTransfer.files?.[0] as (File & { path?: string }) | undefined
+          if (file?.path && file.path.toLowerCase().endsWith('.selahdeck')) {
+            e.preventDefault()
+            setImportModalPath(file.path)
+          }
+        }}
+        className="flex min-w-0 flex-1 flex-col overflow-hidden"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-4 py-2.5">
           <input
             type="search"
@@ -283,6 +319,34 @@ export function PresentationLibraryView({
         {(error || actionError) && (
           <div className="mx-4 mt-3 rounded border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
             {actionError ?? error}
+          </div>
+        )}
+
+        {actionNotice && (
+          <div className="mx-4 mt-3 flex items-center justify-between rounded border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200">
+            <span className="truncate">{actionNotice}</span>
+            <button
+              type="button"
+              onClick={() => setActionNotice(null)}
+              className="ml-2 cursor-pointer text-emerald-300 hover:text-white"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
+        {exportProgress && exportProgress.percent < 100 && (
+          <div className="mx-4 mt-3 rounded border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-zinc-200">
+            <div className="mb-1 flex justify-between">
+              <span>{exportProgress.stage}</span>
+              <span>{exportProgress.percent}%</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+              <div
+                className="h-full bg-sky-500 transition-all"
+                style={{ width: `${exportProgress.percent}%` }}
+              />
+            </div>
           </div>
         )}
 
@@ -457,6 +521,24 @@ export function PresentationLibraryView({
               </button>
               <button
                 type="button"
+                onClick={async () => {
+                  setActionError(null)
+                  setActionNotice(null)
+                  const res = await window.api.exportPresentationDeck(selectedMeta.id)
+                  setExportProgress(null)
+                  if (res.canceled) return
+                  if (!res.ok) {
+                    setActionError(res.error ?? 'Failed to export presentation.')
+                  } else {
+                    setActionNotice(`Exported "${selectedMeta.name}" to ${res.filePath}`)
+                  }
+                }}
+                className="col-span-2 cursor-pointer rounded-md border border-sky-500/40 bg-sky-600/15 px-2.5 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-600/25"
+              >
+                Export (.selahdeck)
+              </button>
+              <button
+                type="button"
                 onClick={() => setDeleteTarget(selectedMeta)}
                 className="col-span-2 cursor-pointer rounded-md border border-rose-500/30 bg-rose-950/40 px-2.5 py-1.5 text-xs text-rose-300 hover:bg-rose-900/50"
               >
@@ -522,6 +604,24 @@ export function PresentationLibraryView({
           </button>
           <button
             type="button"
+            onClick={async () => {
+              setActionError(null)
+              setActionNotice(null)
+              const res = await window.api.exportPresentationDeck(contextMeta.id)
+              setExportProgress(null)
+              if (res.canceled) return
+              if (!res.ok) {
+                setActionError(res.error ?? 'Failed to export presentation.')
+              } else {
+                setActionNotice(`Exported "${contextMeta.name}" to ${res.filePath}`)
+              }
+            }}
+            className="block w-full cursor-pointer px-3 py-1.5 text-left text-xs text-sky-300 hover:bg-zinc-800"
+          >
+            Export (.selahdeck)
+          </button>
+          <button
+            type="button"
             onClick={() =>
               void updatePresentationMeta(contextMeta.id, { favorite: !contextMeta.favorite })
             }
@@ -555,6 +655,17 @@ export function PresentationLibraryView({
             setEditingMetaTarget(null)
           }}
           onClose={() => setEditingMetaTarget(null)}
+        />
+      )}
+
+      {importModalPath !== undefined && (
+        <DeckTransferModal
+          initialFilePath={importModalPath}
+          onImported={() => {
+            void loadLibrary()
+            void loadMediaCatalog()
+          }}
+          onClose={() => setImportModalPath(undefined)}
         />
       )}
 
