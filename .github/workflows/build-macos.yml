@@ -1,0 +1,90 @@
+name: Build SELAH for macOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+
+jobs:
+  build-macos:
+    name: macOS (${{ matrix.arch }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    defaults:
+      run:
+        working-directory: presentation-app
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: presentation-app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Stage macOS LibreOffice & Poppler converters (${{ matrix.arch }})
+        run: |
+          chmod +x scripts/stage-converters-mac.sh
+          ./scripts/stage-converters-mac.sh ${{ matrix.arch }}
+
+      - name: Verify macOS converter prerequisites
+        run: |
+          test -x resources/converters/mac/libreoffice/LibreOffice.app/Contents/MacOS/soffice
+          test -x resources/converters/mac/poppler/bin/pdftoppm
+          if find resources/converters/mac -name '*.exe' | grep -q .; then
+            echo "Error: Windows executables found in macOS converter directory." >&2
+            exit 1
+          fi
+
+      - name: Run Typecheck, Lint, and Production Build
+        run: |
+          npm run typecheck
+          npm run lint
+          npm run build
+
+      - name: Package macOS DMG & ZIP (${{ matrix.arch }})
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.notarize=true
+          else
+            npx electron-builder --mac dmg zip --${{ matrix.arch }}
+          fi
+
+      - name: Verify packaged macOS artifacts and converters
+        run: |
+          test -f "release/macos/SELAH-macOS-${{ matrix.arch }}.dmg"
+          test -f "release/macos/SELAH-macOS-${{ matrix.arch }}.zip"
+          APP_DIR="$(find release -maxdepth 3 -name 'SELAH.app' | head -n 1)"
+          test -n "$APP_DIR"
+          test -x "$APP_DIR/Contents/Resources/converters/libreoffice/LibreOffice.app/Contents/MacOS/soffice"
+          test -x "$APP_DIR/Contents/Resources/converters/poppler/bin/pdftoppm"
+          if find "$APP_DIR/Contents/Resources/converters" -name '*.exe' | grep -q .; then
+            echo "Error: Windows executables were packaged into SELAH.app." >&2
+            exit 1
+          fi
+
+      - name: Upload macOS installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: SELAH-macOS-${{ matrix.arch }}
+          path: |
+            presentation-app/release/macos/SELAH-macOS-${{ matrix.arch }}.dmg
+            presentation-app/release/macos/SELAH-macOS-${{ matrix.arch }}.zip

@@ -1,0 +1,335 @@
+import { app, shell, BrowserWindow, ipcMain, nativeImage } from 'electron'
+import { join } from 'path'
+import { electronApp, optimizer, is } from '@electron-toolkit/utils'
+import icon from '../../resources/icon.png?asset'
+import { DisplayManager } from './DisplayManager'
+import { PresentationManager } from './PresentationManager'
+import { MediaManager } from './MediaManager'
+import { SongManager } from './SongManager'
+import { BibleManager } from './BibleManager'
+import { SettingsManager } from './SettingsManager'
+import { PptxImportManager } from './PptxImportManager'
+import { ThemeManager } from './ThemeManager'
+import { debugManager } from './DebugManager'
+import { IPC_CHANNELS } from '../shared/ipc'
+import type {
+  AppSettings,
+  MediaAssetPatch,
+  OutputMode,
+  Slide,
+  SlideStyle,
+  Song,
+  StageDisplaySyncPayload,
+  StartPresentationPayload
+} from '../shared/types'
+
+MediaManager.registerScheme()
+
+let mainWindow: BrowserWindow | null = null
+const displayManager = new DisplayManager()
+const presentationManager = new PresentationManager(displayManager, () => mainWindow)
+const mediaManager = new MediaManager()
+const songManager = new SongManager()
+const bibleManager = new BibleManager()
+const settingsManager = new SettingsManager()
+const pptxImportManager = new PptxImportManager()
+const themeManager = new ThemeManager()
+
+function createWindow(): void {
+  const appIcon = nativeImage.createFromPath(icon)
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    minWidth: 960,
+    minHeight: 600,
+    show: false,
+    backgroundColor: '#09090b',
+    autoHideMenuBar: true,
+    icon: appIcon,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: false
+    }
+  })
+
+  if (process.platform === 'win32' && !appIcon.isEmpty()) {
+    mainWindow.setIcon(appIcon)
+  }
+
+  mainWindow.on('ready-to-show', () => {
+    mainWindow?.show()
+  })
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
+    presentationManager.stopPresentation()
+    mediaManager.dispose()
+  })
+
+  mainWindow.webContents.setWindowOpenHandler((details) => {
+    shell.openExternal(details.url)
+    return { action: 'deny' }
+  })
+
+  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  } else {
+    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+}
+
+function registerIpcHandlers(): void {
+  ipcMain.handle(IPC_CHANNELS.DISPLAYS_GET, () => {
+    return displayManager.getDisplays()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PRESENTATION_START, (_event, payload: StartPresentationPayload) => {
+    return presentationManager.startPresentation(payload.displayId, payload.slide)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PRESENTATION_STOP, () => {
+    return presentationManager.stopPresentation()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PRESENTATION_UPDATE_SLIDE, (_event, slide: Slide | null) => {
+    return presentationManager.updateLiveSlide(slide)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PRESENTATION_SET_OUTPUT_MODE, (_event, mode: OutputMode) => {
+    return presentationManager.setOutputMode(mode)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PRESENTATION_GET_STATE, () => {
+    return presentationManager.getState()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.STAGE_DISPLAY_OPEN, () => {
+    presentationManager.openStageDisplayWindow()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.STAGE_DISPLAY_CLOSE, () => {
+    presentationManager.closeStageDisplayWindow()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.STAGE_DISPLAY_SYNC, (_event, payload: StageDisplaySyncPayload) => {
+    presentationManager.syncStageDisplay(payload)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.STAGE_DISPLAY_GET_STATE, () => {
+    return presentationManager.getStageDisplayState()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SETTINGS_GET, () => {
+    return settingsManager.getSettings()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SETTINGS_UPDATE, async (_event, patch: Partial<AppSettings>) => {
+    const updated = await settingsManager.updateSettings(patch)
+    presentationManager.setClearBackgroundColor(updated.clearBackgroundColor)
+    return updated
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SETTINGS_RESET_SHORTCUTS, async () => {
+    return settingsManager.resetShortcuts()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PPTX_PREVIEW_IMPORT, () => {
+    return pptxImportManager.importWithDialog(mainWindow, (progress) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(IPC_CHANNELS.PPTX_PROGRESS, progress)
+      }
+    })
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PPTX_CONVERTER_STATUS, () => {
+    return pptxImportManager.getConverterStatus()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PPTX_CANCEL_IMPORT, () => {
+    pptxImportManager.cancelActiveImport()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PPTX_DISCARD_PREVIEW, (_event, presentationId: string) => {
+    return pptxImportManager.discardPreview(presentationId)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.PPTX_LIST_IMPORTED, () => {
+    return pptxImportManager.listImported()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.DECK_LOAD, () => {
+    return pptxImportManager.loadActiveDeck()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.DECK_SAVE, (_event, slides: Slide[]) => {
+    return pptxImportManager.saveActiveDeck(slides)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.THEMES_GET, () => {
+    return themeManager.getCatalog()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.THEMES_SAVE_PRESET, (_event, name: string, style: SlideStyle) => {
+    return themeManager.savePreset(name, style)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.THEMES_RENAME_PRESET, (_event, presetId: string, name: string) => {
+    return themeManager.renamePreset(presetId, name)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.THEMES_DELETE_PRESET, (_event, presetId: string) => {
+    return themeManager.deletePreset(presetId)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.THEMES_SET_DEFAULT_PRESET, (_event, presetId: string) => {
+    return themeManager.setDefaultPreset(presetId)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.THEMES_SET_DEFAULT_STYLE, (_event, style: SlideStyle) => {
+    return themeManager.setDefaultStyle(style)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.MEDIA_GET_CATALOG, () => {
+    return mediaManager.getCatalog()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.MEDIA_IMPORT, (_event, collectionId?: string | null) => {
+    return mediaManager.importWithDialog(mainWindow, collectionId)
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.MEDIA_UPDATE_ASSET,
+    (_event, assetId: string, patch: MediaAssetPatch) => {
+      return mediaManager.updateAsset(assetId, patch)
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.MEDIA_DELETE, (_event, assetId: string, referencedIds: string[]) => {
+    return mediaManager.deleteAsset(
+      assetId,
+      referencedIds,
+      presentationManager.getState().activeSlide
+    )
+  })
+
+  ipcMain.handle(IPC_CHANNELS.MEDIA_CREATE_COLLECTION, (_event, name: string) => {
+    return mediaManager.createCollection(name)
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.MEDIA_RENAME_COLLECTION,
+    (_event, collectionId: string, name: string) => {
+      return mediaManager.renameCollection(collectionId, name)
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.MEDIA_DELETE_COLLECTION, (_event, collectionId: string) => {
+    return mediaManager.deleteCollection(collectionId)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.MEDIA_CLEAR_CACHE, (_event, activeAssetIds: string[]) => {
+    return mediaManager.clearThumbnailCache(activeAssetIds)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SONGS_LIST, () => {
+    return songManager.getLoadResult()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SONGS_SAVE, (_event, song: Song) => {
+    return songManager.saveSong(song)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SONGS_DELETE, (_event, songId: string) => {
+    return songManager.deleteSong(songId)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SONGS_DIAGNOSTICS, () => {
+    return songManager.getDiagnostics()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.BIBLE_TRANSLATIONS, () => {
+    return bibleManager.listTranslations()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.BIBLE_BOOKS, (_event, translationId: string) => {
+    return bibleManager.getBooks(translationId)
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.BIBLE_CHAPTER,
+    (_event, translationId: string, bookId: string, chapter: number) => {
+      return bibleManager.getChapter(translationId, bookId, chapter)
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.BIBLE_LOOKUP_REFERENCE,
+    (_event, translationId: string, reference: string) => {
+      return bibleManager.lookupReference(translationId, reference)
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.BIBLE_SEARCH_KEYWORDS,
+    (_event, translationId: string, query: string, limit?: number) => {
+      return bibleManager.searchKeywords(translationId, query, limit)
+    }
+  )
+
+  if (debugManager.isEnabled()) {
+    ipcMain.handle(IPC_CHANNELS.DEBUG_GET_SNAPSHOT, () => {
+      return debugManager.getSnapshot()
+    })
+    ipcMain.handle(IPC_CHANNELS.DEBUG_CLEAR, () => {
+      debugManager.clear()
+    })
+  }
+
+  displayManager.onDisplaysChanged((displays) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(IPC_CHANNELS.DISPLAYS_CHANGED, displays)
+    }
+  })
+}
+
+app.whenReady().then(async () => {
+  electronApp.setAppUserModelId('com.selah.app')
+
+  app.on('browser-window-created', (_, window) => {
+    optimizer.watchWindowShortcuts(window)
+  })
+
+  await mediaManager.initialize()
+  await pptxImportManager.initialize()
+  mediaManager.setPptxResolver((kind, id, slideNum) =>
+    pptxImportManager.resolveSlideFilePath(kind, id, slideNum)
+  )
+  await songManager.initialize()
+  await bibleManager.initialize()
+  await settingsManager.initialize()
+  await themeManager.initialize()
+  presentationManager.setClearBackgroundColor(settingsManager.getSettings().clearBackgroundColor)
+  displayManager.initialize()
+  registerIpcHandlers()
+  createWindow()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow()
+    }
+  })
+})
+
+app.on('will-quit', () => {
+  presentationManager.dispose()
+  mediaManager.dispose()
+  displayManager.dispose()
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit()
+  }
+})

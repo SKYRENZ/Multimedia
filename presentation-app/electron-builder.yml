@@ -1,0 +1,102 @@
+appId: com.selah.app
+productName: SELAH
+directories:
+  buildResources: build
+  output: release
+files:
+  - '!**/.vscode/*'
+  - '!src/*'
+  - '!electron.vite.config.{js,ts,mjs,cjs}'
+  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
+  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
+  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+  - '!scripts/*'
+asarUnpack:
+  - resources/bibles/**
+  - resources/icon.png
+extraResources:
+  - from: resources/licenses
+    to: licenses
+    filter:
+      - '**/*'
+win:
+  executableName: SELAH
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  extraResources:
+    - from: resources/converters/win
+      to: converters
+      filter:
+        - '**/*'
+    - from: resources/licenses
+      to: licenses
+      filter:
+        - '**/*'
+nsis:
+  artifactName: windows/${productName}-Setup-${version}.${ext}
+  shortcutName: ${productName}
+  uninstallDisplayName: ${productName}
+  createDesktopShortcut: always
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+portable:
+  artifactName: windows/${productName}-Portable-${version}.${ext}
+mac:
+  category: public.app-category.utilities
+  icon: build/icon.png
+  minimumSystemVersion: '12.0'
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  artifactName: macos/${productName}-macOS-${arch}.${ext}
+  target:
+    - target: dmg
+      arch:
+        - x64
+        - arm64
+    - target: zip
+      arch:
+        - x64
+        - arm64
+  extraResources:
+    - from: resources/converters/mac
+      to: converters
+      filter:
+        - '**/*'
+    - from: resources/licenses
+      to: licenses
+      filter:
+        - '**/*'
+  extendInfo:
+    - NSHighResolutionCapable: true
+    - NSDocumentsFolderUsageDescription: SELAH accesses Documents when importing media or presentations.
+    - NSDownloadsFolderUsageDescription: SELAH accesses Downloads when importing media or presentations.
+  notarize: false
+dmg:
+  artifactName: macos/${productName}-macOS-${arch}.${ext}
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications
+linux:
+  target:
+    - AppImage
+    - deb
+  maintainer: SELAH
+  category: Utility
+appImage:
+  artifactName: linux/${productName}-${version}.${ext}
+npmRebuild: false
+publish:
+  provider: generic
+  url: https://example.com/auto-updates

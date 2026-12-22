@@ -1,0 +1,184 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { IPC_CHANNELS, type PresentationApi } from '../shared/ipc'
+import type {
+  AppSettings,
+  DisplayInfo,
+  MediaAssetPatch,
+  OutputMode,
+  PptxImportProgress,
+  PresentationState,
+  Slide,
+  SlideStyle,
+  Song,
+  StageDisplayState,
+  StageDisplaySyncPayload,
+  StartPresentationPayload
+} from '../shared/types'
+
+const api: PresentationApi = {
+  getDisplays: () => ipcRenderer.invoke(IPC_CHANNELS.DISPLAYS_GET),
+
+  onDisplaysChanged: (callback: (displays: DisplayInfo[]) => void) => {
+    const listener = (_event: IpcRendererEvent, displays: DisplayInfo[]): void => {
+      callback(displays)
+    }
+    ipcRenderer.on(IPC_CHANNELS.DISPLAYS_CHANGED, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.DISPLAYS_CHANGED, listener)
+    }
+  },
+
+  startPresentation: (payload: StartPresentationPayload) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PRESENTATION_START, payload),
+
+  stopPresentation: () => ipcRenderer.invoke(IPC_CHANNELS.PRESENTATION_STOP),
+
+  updateLiveSlide: (slide: Slide | null) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PRESENTATION_UPDATE_SLIDE, slide),
+
+  setOutputMode: (mode: OutputMode) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PRESENTATION_SET_OUTPUT_MODE, mode),
+
+  getPresentationState: () => ipcRenderer.invoke(IPC_CHANNELS.PRESENTATION_GET_STATE),
+
+  onPresentationStateChanged: (callback: (state: PresentationState) => void) => {
+    const listener = (_event: IpcRendererEvent, state: PresentationState): void => {
+      callback(state)
+    }
+    ipcRenderer.on(IPC_CHANNELS.PRESENTATION_STATE_CHANGED, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.PRESENTATION_STATE_CHANGED, listener)
+    }
+  },
+
+  openStageDisplay: () => ipcRenderer.invoke(IPC_CHANNELS.STAGE_DISPLAY_OPEN),
+
+  closeStageDisplay: () => ipcRenderer.invoke(IPC_CHANNELS.STAGE_DISPLAY_CLOSE),
+
+  syncStageDisplay: (payload: StageDisplaySyncPayload) =>
+    ipcRenderer.invoke(IPC_CHANNELS.STAGE_DISPLAY_SYNC, payload),
+
+  getStageDisplayState: () => ipcRenderer.invoke(IPC_CHANNELS.STAGE_DISPLAY_GET_STATE),
+
+  onStageDisplayStateChanged: (callback: (state: StageDisplayState) => void) => {
+    const listener = (_event: IpcRendererEvent, state: StageDisplayState): void => {
+      callback(state)
+    }
+    ipcRenderer.on(IPC_CHANNELS.STAGE_DISPLAY_STATE_CHANGED, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.STAGE_DISPLAY_STATE_CHANGED, listener)
+    }
+  },
+
+  getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_GET),
+
+  updateSettings: (patch: Partial<AppSettings>) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_UPDATE, patch),
+
+  resetShortcuts: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_RESET_SHORTCUTS),
+
+  importPptxPreview: () => ipcRenderer.invoke(IPC_CHANNELS.PPTX_PREVIEW_IMPORT),
+
+  getPptxConverterStatus: () => ipcRenderer.invoke(IPC_CHANNELS.PPTX_CONVERTER_STATUS),
+
+  cancelPptxImport: () => ipcRenderer.invoke(IPC_CHANNELS.PPTX_CANCEL_IMPORT),
+
+  discardPptxPreview: (presentationId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PPTX_DISCARD_PREVIEW, presentationId),
+
+  listImportedPresentations: () => ipcRenderer.invoke(IPC_CHANNELS.PPTX_LIST_IMPORTED),
+
+  onPptxImportProgress: (callback: (progress: PptxImportProgress) => void) => {
+    const listener = (_event: IpcRendererEvent, progress: PptxImportProgress): void => {
+      callback(progress)
+    }
+    ipcRenderer.on(IPC_CHANNELS.PPTX_PROGRESS, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.PPTX_PROGRESS, listener)
+    }
+  },
+
+  loadActiveDeck: () => ipcRenderer.invoke(IPC_CHANNELS.DECK_LOAD),
+
+  saveActiveDeck: (slides: Slide[]) => ipcRenderer.invoke(IPC_CHANNELS.DECK_SAVE, slides),
+
+  getThemeCatalog: () => ipcRenderer.invoke(IPC_CHANNELS.THEMES_GET),
+
+  saveStylePreset: (name: string, style: SlideStyle) =>
+    ipcRenderer.invoke(IPC_CHANNELS.THEMES_SAVE_PRESET, name, style),
+
+  renameStylePreset: (presetId: string, name: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.THEMES_RENAME_PRESET, presetId, name),
+
+  deleteStylePreset: (presetId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.THEMES_DELETE_PRESET, presetId),
+
+  setDefaultStylePreset: (presetId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.THEMES_SET_DEFAULT_PRESET, presetId),
+
+  setDefaultSlideStyle: (style: SlideStyle) =>
+    ipcRenderer.invoke(IPC_CHANNELS.THEMES_SET_DEFAULT_STYLE, style),
+
+  getMediaCatalog: () => ipcRenderer.invoke(IPC_CHANNELS.MEDIA_GET_CATALOG),
+
+  importMediaAssets: (collectionId?: string | null) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MEDIA_IMPORT, collectionId),
+
+  updateMediaAsset: (assetId: string, patch: MediaAssetPatch) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MEDIA_UPDATE_ASSET, assetId, patch),
+
+  deleteMediaAsset: (assetId: string, referencedIds: string[]) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MEDIA_DELETE, assetId, referencedIds),
+
+  createMediaCollection: (name: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MEDIA_CREATE_COLLECTION, name),
+
+  renameMediaCollection: (collectionId: string, name: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MEDIA_RENAME_COLLECTION, collectionId, name),
+
+  deleteMediaCollection: (collectionId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MEDIA_DELETE_COLLECTION, collectionId),
+
+  clearMediaCache: (activeAssetIds: string[]) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MEDIA_CLEAR_CACHE, activeAssetIds),
+
+  listSongs: () => ipcRenderer.invoke(IPC_CHANNELS.SONGS_LIST),
+
+  saveSong: (song: Song) => ipcRenderer.invoke(IPC_CHANNELS.SONGS_SAVE, song),
+
+  deleteSong: (songId: string) => ipcRenderer.invoke(IPC_CHANNELS.SONGS_DELETE, songId),
+
+  getSongDiagnostics: () => ipcRenderer.invoke(IPC_CHANNELS.SONGS_DIAGNOSTICS),
+
+  listBibleTranslations: () => ipcRenderer.invoke(IPC_CHANNELS.BIBLE_TRANSLATIONS),
+
+  getBibleBooks: (translationId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BIBLE_BOOKS, translationId),
+
+  getBibleChapter: (translationId: string, bookId: string, chapter: number) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BIBLE_CHAPTER, translationId, bookId, chapter),
+
+  lookupBibleReference: (translationId: string, reference: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BIBLE_LOOKUP_REFERENCE, translationId, reference),
+
+  searchBibleKeywords: (translationId: string, query: string, limit?: number) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BIBLE_SEARCH_KEYWORDS, translationId, query, limit),
+
+  ...(process.env.NODE_ENV === 'development'
+    ? {
+        getDebugSnapshot: () => ipcRenderer.invoke(IPC_CHANNELS.DEBUG_GET_SNAPSHOT),
+        clearDebugEvents: () => ipcRenderer.invoke(IPC_CHANNELS.DEBUG_CLEAR)
+      }
+    : {})
+}
+
+if (process.contextIsolated) {
+  try {
+    contextBridge.exposeInMainWorld('api', api)
+  } catch (error) {
+    console.error('Failed to expose typed preload API:', error)
+  }
+} else {
+  // @ts-ignore (defined in preload/index.d.ts)
+  window.api = api
+}

@@ -1,0 +1,190 @@
+import type {
+  FontFamily,
+  FontWeight,
+  HorizontalAlign,
+  TextSlide,
+  VerticalAlign
+} from '@shared/types'
+import type { TextSlidePatch } from '../store/slideStore'
+import { ColorControl } from './ColorControl'
+
+const FONT_FAMILIES: FontFamily[] = ['Arial', 'Georgia', 'Times New Roman', 'Verdana', 'Tahoma']
+
+const MIN_FONT_SIZE = 16
+const MAX_FONT_SIZE = 240
+const FONT_SIZE_STEP = 4
+
+interface TextEditorPanelProps {
+  slide: TextSlide
+  isOverflowing: boolean
+  onUpdate: (patch: TextSlidePatch) => void
+}
+
+export function TextEditorPanel({
+  slide,
+  isOverflowing,
+  onUpdate
+}: TextEditorPanelProps): React.JSX.Element {
+  const clampFontSize = (size: number): number =>
+    Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(size)))
+
+  return (
+    <div className="space-y-3.5">
+      {/* Text Content */}
+      <div className="space-y-1.5">
+        <label htmlFor="slide-text-input" className="block text-[11px] font-medium text-zinc-400">
+          Slide Text
+        </label>
+        <textarea
+          id="slide-text-input"
+          rows={4}
+          value={slide.text}
+          placeholder="Enter slide text..."
+          onChange={(e) => onUpdate({ text: e.target.value })}
+          className="w-full resize-y rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-2 text-xs leading-relaxed text-zinc-100 placeholder:text-zinc-600 focus:border-sky-500 focus:outline-none"
+        />
+        {isOverflowing && (
+          <div
+            role="alert"
+            className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200"
+          >
+            Text exceeds the safe presentation area and may be clipped on output. Reduce font size
+            or shorten text.
+          </div>
+        )}
+      </div>
+
+      {/* Font Family */}
+      <div className="space-y-1">
+        <label htmlFor="font-family-select" className="block text-[11px] font-medium text-zinc-400">
+          Font Family
+        </label>
+        <select
+          id="font-family-select"
+          value={slide.fontFamily}
+          onChange={(e) => onUpdate({ fontFamily: e.target.value as FontFamily })}
+          className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+        >
+          {FONT_FAMILIES.map((family) => (
+            <option key={family} value={family}>
+              {family}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Font Size & Weight */}
+      <div className="grid grid-cols-2 gap-2.5">
+        <div className="space-y-1">
+          <label htmlFor="font-size-input" className="block text-[11px] font-medium text-zinc-400">
+            Font Size
+          </label>
+          <div className="flex items-center">
+            <button
+              type="button"
+              onClick={() => onUpdate({ fontSize: clampFontSize(slide.fontSize - FONT_SIZE_STEP) })}
+              disabled={slide.fontSize <= MIN_FONT_SIZE}
+              aria-label="Decrease font size"
+              className="cursor-pointer rounded-l-md border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              -
+            </button>
+            <input
+              id="font-size-input"
+              type="number"
+              min={MIN_FONT_SIZE}
+              max={MAX_FONT_SIZE}
+              value={slide.fontSize}
+              onChange={(e) => {
+                const parsed = Number(e.target.value)
+                if (!Number.isNaN(parsed)) {
+                  onUpdate({ fontSize: clampFontSize(parsed) })
+                }
+              }}
+              className="w-full border-y border-zinc-700 bg-zinc-950 py-1.5 text-center text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => onUpdate({ fontSize: clampFontSize(slide.fontSize + FONT_SIZE_STEP) })}
+              disabled={slide.fontSize >= MAX_FONT_SIZE}
+              aria-label="Increase font size"
+              className="cursor-pointer rounded-r-md border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              +
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <span className="block text-[11px] font-medium text-zinc-400">Font Weight</span>
+          <div className="grid grid-cols-2 gap-1 rounded-md border border-zinc-800 bg-zinc-950 p-0.5">
+            {(['normal', 'bold'] as FontWeight[]).map((weight) => (
+              <button
+                key={weight}
+                type="button"
+                onClick={() => onUpdate({ fontWeight: weight })}
+                className={`cursor-pointer rounded py-1 text-xs capitalize ${
+                  slide.fontWeight === weight
+                    ? 'bg-sky-600 font-semibold text-white'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {weight}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Horizontal Alignment */}
+      <div className="space-y-1">
+        <span className="block text-[11px] font-medium text-zinc-400">Horizontal Alignment</span>
+        <div className="grid grid-cols-3 gap-1 rounded-md border border-zinc-800 bg-zinc-950 p-0.5">
+          {(['left', 'center', 'right'] as HorizontalAlign[]).map((align) => (
+            <button
+              key={align}
+              type="button"
+              onClick={() => onUpdate({ horizontalAlign: align })}
+              className={`cursor-pointer rounded py-1 text-xs capitalize ${
+                slide.horizontalAlign === align
+                  ? 'bg-sky-600 font-semibold text-white'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {align}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Vertical Alignment */}
+      <div className="space-y-1">
+        <span className="block text-[11px] font-medium text-zinc-400">Vertical Alignment</span>
+        <div className="grid grid-cols-3 gap-1 rounded-md border border-zinc-800 bg-zinc-950 p-0.5">
+          {(['top', 'center', 'bottom'] as VerticalAlign[]).map((align) => (
+            <button
+              key={align}
+              type="button"
+              onClick={() => onUpdate({ verticalAlign: align })}
+              className={`cursor-pointer rounded py-1 text-xs capitalize ${
+                slide.verticalAlign === align
+                  ? 'bg-sky-600 font-semibold text-white'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {align}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Text Color */}
+      <ColorControl
+        id="text-color-input"
+        label="Text Color"
+        value={slide.textColor}
+        onChange={(hex) => onUpdate({ textColor: hex })}
+      />
+    </div>
+  )
+}

@@ -1,0 +1,395 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { BackgroundFit, Slide, VerticalAlign } from '@shared/types'
+
+export type SlideRenderMode = 'preview' | 'thumbnail' | 'output'
+export type SlideRenderLayers = 'all' | 'background' | 'foreground'
+
+export const LOGICAL_SLIDE_WIDTH = 1920
+export const LOGICAL_SLIDE_HEIGHT = 1080
+
+interface SlideRendererProps {
+  slide: Slide | null
+  mode?: SlideRenderMode
+  layers?: SlideRenderLayers
+  paused?: boolean
+  className?: string
+  onOverflowChange?: (isOverflowing: boolean) => void
+  onImageErrorChange?: (hasError: boolean) => void
+}
+
+function mapVerticalAlign(align: VerticalAlign): 'flex-start' | 'center' | 'flex-end' {
+  switch (align) {
+    case 'top':
+      return 'flex-start'
+    case 'bottom':
+      return 'flex-end'
+    case 'center':
+    default:
+      return 'center'
+  }
+}
+
+function mapFontFamilyWithFallback(family: string): string {
+  switch (family) {
+    case 'Georgia':
+      return 'Georgia, "Times New Roman", serif'
+    case 'Times New Roman':
+      return '"Times New Roman", Times, serif'
+    case 'Verdana':
+      return 'Verdana, Geneva, sans-serif'
+    case 'Tahoma':
+      return 'Tahoma, Geneva, sans-serif'
+    case 'Arial':
+    default:
+      return 'Arial, Helvetica, sans-serif'
+  }
+}
+
+function mapObjectFit(fit: BackgroundFit): 'cover' | 'contain' | 'fill' {
+  switch (fit) {
+    case 'contain':
+      return 'contain'
+    case 'stretch':
+      return 'fill'
+    case 'cover':
+    default:
+      return 'cover'
+  }
+}
+
+/**
+ * Renders slide content consistently across thumbnails, workspace preview,
+ * and fullscreen presentation output using a logical 1920x1080 16:9 canvas.
+ *
+ * Layer order:
+ * 1. Slide background color
+ * 2. Background image or video (with fit mode and opacity)
+ * 3. Background color overlay
+ * 4. Slide text / Scripture
+ */
+export function SlideRenderer({
+  slide,
+  mode = 'preview',
+  layers = 'all',
+  paused = false,
+  className = '',
+  onOverflowChange,
+  onImageErrorChange
+}: SlideRendererProps): React.JSX.Element {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const safeAreaRef = useRef<HTMLDivElement | null>(null)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const [scale, setScale] = useState(1)
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null)
+  const [erroredSrc, setErroredSrc] = useState<string | null>(null)
+
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+
+    const updateScale = (): void => {
+      const { clientWidth, clientHeight } = el
+      if (clientWidth === 0 || clientHeight === 0) return
+      const nextScale = Math.min(
+        clientWidth / LOGICAL_SLIDE_WIDTH,
+        clientHeight / LOGICAL_SLIDE_HEIGHT
+      )
+      setScale(nextScale)
+    }
+
+    updateScale()
+    const observer = new ResizeObserver(updateScale)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!onOverflowChange) return
+    const safeArea = safeAreaRef.current
+    if (!safeArea || !slide || (slide.type !== 'text' && slide.type !== 'bible')) {
+      onOverflowChange(false)
+      return
+    }
+    const isOverflowing =
+      safeArea.scrollHeight > safeArea.clientHeight + 1 ||
+      safeArea.scrollWidth > safeArea.clientWidth + 1
+    onOverflowChange(isOverflowing)
+  }, [slide, onOverflowChange])
+
+  const bgType = slide?.background.type
+  const pptxSrc =
+    slide?.type === 'blank' && slide.pptxSource
+      ? `stage-media://${mode === 'thumbnail' ? 'pptx-thumb' : 'pptx'}/${slide.pptxSource.presentationId}/${slide.pptxSource.slideNumber}`
+      : null
+  const mediaAssetId =
+    bgType === 'image' || bgType === 'video' ? (slide?.background.imageAssetId ?? null) : null
+  const imageSrc =
+    pptxSrc ??
+    (bgType === 'image' && mediaAssetId
+      ? `stage-media://${mode === 'thumbnail' ? 'thumb' : 'asset'}/${mediaAssetId}`
+      : null)
+  const videoSrc =
+    bgType === 'video' && mediaAssetId && mode !== 'thumbnail'
+      ? `stage-media://asset/${mediaAssetId}`
+      : null
+  const activeMediaSrc = imageSrc ?? videoSrc
+
+  useEffect(() => {
+    if (!onImageErrorChange) return
+    onImageErrorChange(activeMediaSrc !== null && erroredSrc === activeMediaSrc)
+  }, [activeMediaSrc, erroredSrc, onImageErrorChange])
+
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
+    if (paused) {
+      video.pause()
+    } else {
+      void video.play().catch(() => undefined)
+    }
+  }, [paused, videoSrc])
+
+  const sizeClasses = mode === 'output' ? 'h-screen w-screen' : 'aspect-video w-full'
+
+  if (!slide) {
+    return (
+      <div
+        ref={containerRef}
+        className={`flex items-center justify-center bg-black text-zinc-500 ${sizeClasses} ${className}`}
+      >
+        {mode === 'preview' && <span className="text-sm">No slide selected</span>}
+      </div>
+    )
+  }
+
+  const isMediaLoaded = activeMediaSrc !== null && loadedSrc === activeMediaSrc
+  const isMediaErrored = activeMediaSrc !== null && erroredSrc === activeMediaSrc
+  const { background } = slide
+  const renderBackground = layers === 'all' || layers === 'background'
+  const renderForeground = layers === 'all' || layers === 'foreground'
+
+  return (
+    <div
+      ref={containerRef}
+      className={`relative overflow-hidden ${sizeClasses} ${className}`}
+      style={{ backgroundColor: renderBackground ? background.color : 'transparent' }}
+      data-slide-id={slide.id}
+      data-slide-type={slide.type}
+    >
+      <div
+        style={{
+          position: 'absolute',
+          left: '50%',
+          top: '50%',
+          width: `${LOGICAL_SLIDE_WIDTH}px`,
+          height: `${LOGICAL_SLIDE_HEIGHT}px`,
+          transform: `translate(-50%, -50%) scale(${scale})`,
+          transformOrigin: 'center center',
+          backgroundColor: renderBackground ? background.color : 'transparent'
+        }}
+      >
+        {/* Layer 2A: Background Image */}
+        {renderBackground && imageSrc && !isMediaErrored && (
+          <img
+            key={imageSrc}
+            src={imageSrc}
+            alt=""
+            draggable={false}
+            onLoad={() => {
+              setLoadedSrc(imageSrc)
+              if (erroredSrc === imageSrc) setErroredSrc(null)
+            }}
+            onError={() => {
+              setErroredSrc(imageSrc)
+            }}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: mapObjectFit(background.fit),
+              opacity: isMediaLoaded ? background.imageOpacity / 100 : 0,
+              pointerEvents: 'none'
+            }}
+          />
+        )}
+
+        {/* Layer 2B: Background Video (streamed in preview/output; lightweight badge in thumbnails) */}
+        {renderBackground && videoSrc && !isMediaErrored && (
+          <video
+            key={videoSrc}
+            ref={videoRef}
+            src={videoSrc}
+            autoPlay={!paused}
+            loop
+            muted
+            playsInline
+            onLoadedData={() => {
+              setLoadedSrc(videoSrc)
+              if (erroredSrc === videoSrc) setErroredSrc(null)
+            }}
+            onError={() => {
+              setErroredSrc(videoSrc)
+            }}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: mapObjectFit(background.fit),
+              opacity: isMediaLoaded ? background.imageOpacity / 100 : 0,
+              pointerEvents: 'none'
+            }}
+          />
+        )}
+
+        {renderBackground && bgType === 'video' && mediaAssetId && mode === 'thumbnail' && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              alignItems: 'flex-end',
+              justifyContent: 'flex-start',
+              padding: '48px',
+              pointerEvents: 'none'
+            }}
+          >
+            <span
+              style={{
+                backgroundColor: 'rgba(24, 24, 27, 0.85)',
+                color: '#7dd3fc',
+                fontSize: '72px',
+                fontWeight: 700,
+                padding: '16px 32px',
+                borderRadius: '16px',
+                border: '3px solid rgba(56, 189, 248, 0.4)'
+              }}
+            >
+              VIDEO BG
+            </span>
+          </div>
+        )}
+
+        {/* Layer 3: Background Overlay */}
+        {renderBackground && background.overlay.enabled && background.overlay.opacity > 0 && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              backgroundColor: background.overlay.color,
+              opacity: background.overlay.opacity / 100,
+              pointerEvents: 'none'
+            }}
+          />
+        )}
+
+        {/* Layer 4: Slide Text / Bible Scripture */}
+        {renderForeground && slide.type === 'text' ? (
+          <div
+            ref={safeAreaRef}
+            style={{
+              position: 'relative',
+              zIndex: 10,
+              width: '100%',
+              height: '100%',
+              padding: `${slide.marginY ?? 80}px ${slide.marginX ?? 96}px`,
+              boxSizing: 'border-box',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: mapVerticalAlign(slide.verticalAlign),
+              overflow: 'hidden'
+            }}
+          >
+            <div
+              style={{
+                width: `${slide.maxWidthPercent ?? 100}%`,
+                color: slide.textColor,
+                fontFamily: mapFontFamilyWithFallback(slide.fontFamily),
+                fontSize: `${slide.fontSize}px`,
+                fontWeight: slide.fontWeight,
+                lineHeight: slide.lineHeight ?? 1.25,
+                textShadow: slide.textShadow ? '0 4px 16px rgba(0,0,0,0.85)' : 'none',
+                textAlign: slide.horizontalAlign,
+                whiteSpace: 'pre-wrap',
+                overflowWrap: 'break-word'
+              }}
+            >
+              {slide.text}
+            </div>
+          </div>
+        ) : renderForeground && slide.type === 'bible' ? (
+          <div
+            style={{
+              position: 'relative',
+              zIndex: 10,
+              width: '100%',
+              height: '100%',
+              padding: `${slide.marginY ?? 80}px ${slide.marginX ?? 96}px`,
+              boxSizing: 'border-box',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden'
+            }}
+          >
+            <div
+              ref={safeAreaRef}
+              style={{
+                flex: 1,
+                minHeight: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: mapVerticalAlign(slide.verticalAlign),
+                overflow: 'hidden'
+              }}
+            >
+              <div
+                style={{
+                  width: `${slide.maxWidthPercent ?? 100}%`,
+                  color: slide.textColor,
+                  fontFamily: mapFontFamilyWithFallback(slide.fontFamily),
+                  fontSize: `${slide.fontSize}px`,
+                  fontWeight: slide.fontWeight,
+                  lineHeight: slide.lineHeight ?? 1.28,
+                  textShadow: slide.textShadow ? '0 4px 16px rgba(0,0,0,0.85)' : 'none',
+                  textAlign: slide.horizontalAlign,
+                  whiteSpace: 'pre-wrap',
+                  overflowWrap: 'break-word'
+                }}
+              >
+                {slide.text}
+              </div>
+            </div>
+
+            {(slide.showReference || slide.showTranslation) && (
+              <div
+                style={{
+                  flexShrink: 0,
+                  marginTop: '36px',
+                  width: '100%',
+                  color: slide.textColor,
+                  opacity: 0.85,
+                  fontFamily: mapFontFamilyWithFallback(slide.fontFamily),
+                  fontSize: `${Math.max(24, Math.round(slide.fontSize * 0.55))}px`,
+                  fontWeight: 'bold',
+                  textShadow: slide.textShadow ? '0 3px 10px rgba(0,0,0,0.85)' : 'none',
+                  textAlign: slide.horizontalAlign,
+                  letterSpacing: '0.02em'
+                }}
+              >
+                {[
+                  slide.showReference ? slide.referenceLabel : null,
+                  slide.showTranslation ? slide.translationAbbr : null
+                ]
+                  .filter(Boolean)
+                  .join(' | ')}
+              </div>
+            )}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
+}

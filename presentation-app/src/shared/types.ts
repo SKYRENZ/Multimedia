@@ -1,0 +1,480 @@
+/**
+ * Supported slide types.
+ * Phases 1-7 implement 'blank', 'text', and 'bible'.
+ */
+export type SlideType = 'blank' | 'text' | 'bible'
+
+export type FontFamily = 'Arial' | 'Georgia' | 'Times New Roman' | 'Verdana' | 'Tahoma'
+
+export type FontWeight = 'normal' | 'bold'
+
+export type HorizontalAlign = 'left' | 'center' | 'right'
+
+export type VerticalAlign = 'top' | 'center' | 'bottom'
+
+export type BackgroundType = 'solid' | 'image' | 'video'
+
+export type BackgroundFit = 'cover' | 'contain' | 'stretch'
+
+export interface BackgroundOverlay {
+  enabled: boolean
+  color: string
+  opacity: number
+}
+
+export interface SlideBackground {
+  type: BackgroundType
+  color: string
+  imageAssetId: string | null
+  fit: BackgroundFit
+  imageOpacity: number
+  overlay: BackgroundOverlay
+}
+
+export type TransitionEffect = 'none' | 'fade' | 'push' | 'wipe' | 'zoom'
+
+export type TransitionDirection = 'left' | 'right' | 'up' | 'down'
+
+export interface SlideTransition {
+  effect: TransitionEffect
+  durationMs: number
+  direction: TransitionDirection
+}
+
+export interface BlankSlide {
+  id: string
+  type: 'blank'
+  background: SlideBackground
+  transition?: SlideTransition
+  pptxSource?: {
+    presentationId: string
+    slideNumber: number
+    aspectRatio: string
+  }
+}
+
+export interface SongSlideSource {
+  songId: string
+  sectionId: string
+}
+
+export interface TextSlide {
+  id: string
+  type: 'text'
+  background: SlideBackground
+  text: string
+  textColor: string
+  fontFamily: FontFamily
+  fontSize: number
+  fontWeight: FontWeight
+  horizontalAlign: HorizontalAlign
+  verticalAlign: VerticalAlign
+  lineHeight?: number
+  textShadow?: boolean
+  marginX?: number
+  marginY?: number
+  maxWidthPercent?: number
+  hasCustomStyleOverride?: boolean
+  transition?: SlideTransition
+  source?: SongSlideSource
+}
+
+export interface BibleSlide {
+  id: string
+  type: 'bible'
+  background: SlideBackground
+  translationId: string
+  translationAbbr: string
+  bookId: string
+  bookName: string
+  chapter: number
+  startVerse: number
+  endVerse: number
+  referenceLabel: string
+  text: string
+  textColor: string
+  fontFamily: FontFamily
+  fontSize: number
+  fontWeight: FontWeight
+  horizontalAlign: HorizontalAlign
+  verticalAlign: VerticalAlign
+  showReference: boolean
+  showTranslation: boolean
+  lineHeight?: number
+  textShadow?: boolean
+  marginX?: number
+  marginY?: number
+  maxWidthPercent?: number
+  hasCustomStyleOverride?: boolean
+  transition?: SlideTransition
+}
+
+export type Slide = BlankSlide | TextSlide | BibleSlide
+
+export interface BibleTranslationMeta {
+  id: string
+  name: string
+  abbreviation: string
+  language: string
+  edition: string
+  source: string
+  license: string
+}
+
+export interface BibleBookSummary {
+  id: string
+  name: string
+  chapters: number[]
+}
+
+export interface BibleVerse {
+  number: number
+  text: string
+}
+
+export interface BibleChapterData {
+  translationId: string
+  bookId: string
+  bookName: string
+  chapter: number
+  verses: BibleVerse[]
+}
+
+export interface BibleSearchHit {
+  translationId: string
+  bookId: string
+  bookName: string
+  chapter: number
+  verse: number
+  text: string
+}
+
+export type BiblePassageResult =
+  | { ok: true; chapter: BibleChapterData; startVerse: number; endVerse: number }
+  | { ok: false; error: string }
+
+export type SongSectionType =
+  'verse' | 'chorus' | 'bridge' | 'intro' | 'outro' | 'pre-chorus' | 'instrumental' | 'custom'
+
+export interface SongSection {
+  id: string
+  type: SongSectionType
+  label: string
+  lyrics: string
+}
+
+export interface SlideStyle {
+  fontFamily: FontFamily
+  fontSize: number
+  fontWeight: FontWeight
+  textColor: string
+  horizontalAlign: HorizontalAlign
+  verticalAlign: VerticalAlign
+  lineHeight: number
+  textShadow: boolean
+  marginX: number
+  marginY: number
+  maxWidthPercent: number
+  background: SlideBackground
+}
+
+export interface StylePreset {
+  id: string
+  name: string
+  style: SlideStyle
+  isDefault: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export interface ThemeCatalogSnapshot {
+  presets: StylePreset[]
+  defaultStyle: SlideStyle
+}
+
+export interface Song {
+  id: string
+  title: string
+  artist: string
+  copyright: string
+  sections: SongSection[]
+  presentationOrder: string[]
+  style?: SlideStyle
+  createdAt: number
+  updatedAt: number
+}
+
+export type SaveSongResult = { ok: true; song: Song } | { ok: false; error: string }
+
+export type DeleteSongResult = { ok: true; songs: Song[] } | { ok: false; error: string }
+
+export type SongStorageStatus = 'loading' | 'loaded-empty' | 'loaded' | 'load-failed' | 'corrupted'
+
+export type SongSaveStatus = 'idle' | 'unsaved' | 'saving' | 'saved' | 'save-failed'
+
+export interface SongLibraryLoadResult {
+  status: SongStorageStatus
+  songs: Song[]
+  error: string | null
+  backupAvailable: boolean
+}
+
+export interface SongDiagnosticEvent {
+  timestamp: number
+  operation: string
+  status: 'ok' | 'error'
+  detail: string
+}
+
+export interface SongPersistenceDiagnostics {
+  storageStatus: SongStorageStatus
+  storagePath: string
+  songCount: number
+  backupAvailable: boolean
+  lastLoadAt: number | null
+  lastSaveAt: number | null
+  lastError: string | null
+  events: SongDiagnosticEvent[]
+}
+
+export type DebugLogLevel = 'event' | 'warning' | 'error'
+
+export interface DebugEventEntry {
+  id: string
+  timestamp: number
+  level: DebugLogLevel
+  source: string
+  functionName?: string
+  operation: string
+  stage: string
+  message: string
+  errorType?: string
+  stack?: string
+}
+
+export interface DebugOperationState {
+  operation: string
+  status: 'idle' | 'running' | 'success' | 'failed'
+  startedAt: number | null
+  failedStage: string | null
+  detail: string | null
+}
+
+export interface DebugIpcInfo {
+  channel: string
+  requestStatus: string
+  responseStatus: string
+  responseStructure: string
+}
+
+export interface MainDebugSnapshot {
+  appVersion: string
+  platform: string
+  electronVersion: string
+  events: DebugEventEntry[]
+  currentOperation: DebugOperationState
+  lastIpc: DebugIpcInfo
+}
+
+export interface PptxPreviewSlide {
+  slideNumber: number
+  imageUrl: string
+  thumbUrl: string
+}
+
+export interface ImportedPresentationMeta {
+  id: string
+  filename: string
+  importedAt: number
+  aspectRatio: string
+  slideCount: number
+  warnings: string[]
+  slides: PptxPreviewSlide[]
+}
+
+export interface PptxImportPreviewResult {
+  success: boolean
+  canceled: boolean
+  dependencyMissing: boolean
+  missingDependencyMessage: string | null
+  error: string | null
+  preview: ImportedPresentationMeta | null
+}
+
+export interface PptxImportProgress {
+  stage:
+    | 'validating'
+    | 'preparing-converter'
+    | 'converting-pdf'
+    | 'rendering-slides'
+    | 'generating-thumbnails'
+    | 'saving'
+    | 'done'
+  message: string
+  indeterminate?: boolean
+}
+
+export interface PptxConverterStatus {
+  available: boolean
+  source: 'bundled' | 'system' | 'none'
+  hasPoppler: boolean
+  message: string
+}
+
+export type MediaKind = 'image' | 'video'
+
+export type MediaStorageMode = 'managed' | 'linked'
+
+export type SupportedImageMime =
+  'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif' | 'image/bmp' | 'image/avif'
+
+export type SupportedVideoMime = 'video/mp4' | 'video/webm' | 'video/quicktime'
+
+export type SupportedMediaMime = SupportedImageMime | SupportedVideoMime
+
+export interface MediaCollection {
+  id: string
+  name: string
+  createdAt: number
+}
+
+export interface MediaAsset {
+  id: string
+  kind: MediaKind
+  storageMode: MediaStorageMode
+  fileReference: string
+  originalFilename: string
+  displayName: string
+  format: string
+  mimeType: SupportedMediaMime
+  width: number | null
+  height: number | null
+  duration: number | null
+  byteSize: number
+  sha256: string
+  createdAt: number
+  tags: string[]
+  collectionIds: string[]
+  isFavorite: boolean
+}
+
+export interface MediaStorageStats {
+  totalMediaBytes: number
+  imageBytes: number
+  videoBytes: number
+  cacheBytes: number
+  imageCount: number
+  videoCount: number
+}
+
+export interface MediaCatalogSnapshot {
+  assets: MediaAsset[]
+  collections: MediaCollection[]
+  storage: MediaStorageStats
+}
+
+export interface MediaAssetPatch {
+  displayName?: string
+  tags?: string[]
+  collectionIds?: string[]
+  isFavorite?: boolean
+  width?: number | null
+  height?: number | null
+  duration?: number | null
+}
+
+export interface SkippedMediaItem {
+  filename: string
+  existingAssetId: string
+}
+
+export interface FailedMediaItem {
+  filename: string
+  reason: string
+}
+
+export interface ImportMediaResult {
+  success: boolean
+  canceled: boolean
+  totalSelected: number
+  importedAssets: MediaAsset[]
+  skippedAssets: SkippedMediaItem[]
+  failedFiles: FailedMediaItem[]
+  errors: string[]
+  catalog: MediaCatalogSnapshot
+}
+
+export type MediaCatalogResult =
+  { ok: true; catalog: MediaCatalogSnapshot } | { ok: false; error: string }
+
+export interface DisplayBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface DisplayInfo {
+  id: number
+  label: string
+  isPrimary: boolean
+  bounds: DisplayBounds
+  workArea: DisplayBounds
+  scaleFactor: number
+}
+
+export type OutputMode = 'normal' | 'black' | 'clear' | 'frozen'
+
+export type OutputConnectionStatus = 'offline' | 'connected' | 'disconnected'
+
+export type ShortcutAction =
+  | 'nextSlide'
+  | 'previousSlide'
+  | 'advanceSlide'
+  | 'toggleBlack'
+  | 'toggleClear'
+  | 'toggleFreeze'
+  | 'goLive'
+  | 'escapeMode'
+
+export type ShortcutMap = Record<ShortcutAction, string>
+
+export interface AppSettings {
+  shortcuts: ShortcutMap
+  preferredDisplayId: number | null
+  preferredDisplayLabel: string | null
+  clearBackgroundColor: string
+}
+
+export interface StageDisplaySyncPayload {
+  nextSlide: Slide | null
+  currentReference: string | null
+}
+
+export interface StageDisplayState {
+  presentation: PresentationState
+  nextSlide: Slide | null
+  currentReference: string | null
+  clearBackgroundColor: string
+}
+
+export interface PresentationState {
+  isLive: boolean
+  displayId: number | null
+  activeSlide: Slide | null
+  frozenSlide: Slide | null
+  outputMode: OutputMode
+  lastOutputMode: OutputMode
+  connectionStatus: OutputConnectionStatus
+  disconnectedWarning: string | null
+  clearBackgroundColor: string
+  revision: number
+}
+
+export interface StartPresentationPayload {
+  displayId: number
+  slide: Slide
+}
+
+export type PresentationActionResult =
+  { ok: true; state: PresentationState } | { ok: false; error: string; state: PresentationState }

@@ -1,0 +1,144 @@
+import type {
+  AppSettings,
+  BibleBookSummary,
+  BibleChapterData,
+  BiblePassageResult,
+  BibleSearchHit,
+  BibleTranslationMeta,
+  DeleteSongResult,
+  DisplayInfo,
+  ImportMediaResult,
+  ImportedPresentationMeta,
+  MainDebugSnapshot,
+  MediaAssetPatch,
+  MediaCatalogResult,
+  MediaCatalogSnapshot,
+  OutputMode,
+  PptxConverterStatus,
+  PptxImportPreviewResult,
+  PptxImportProgress,
+  PresentationActionResult,
+  PresentationState,
+  SaveSongResult,
+  Slide,
+  SlideStyle,
+  Song,
+  SongLibraryLoadResult,
+  SongPersistenceDiagnostics,
+  StageDisplayState,
+  StageDisplaySyncPayload,
+  StartPresentationPayload,
+  ThemeCatalogSnapshot
+} from './types'
+
+export const IPC_CHANNELS = {
+  DISPLAYS_GET: 'displays:get',
+  DISPLAYS_CHANGED: 'displays:changed',
+  PRESENTATION_START: 'presentation:start',
+  PRESENTATION_STOP: 'presentation:stop',
+  PRESENTATION_UPDATE_SLIDE: 'presentation:update-slide',
+  PRESENTATION_SET_OUTPUT_MODE: 'presentation:set-output-mode',
+  PRESENTATION_GET_STATE: 'presentation:get-state',
+  PRESENTATION_STATE_CHANGED: 'presentation:state-changed',
+  STAGE_DISPLAY_OPEN: 'stage-display:open',
+  STAGE_DISPLAY_CLOSE: 'stage-display:close',
+  STAGE_DISPLAY_SYNC: 'stage-display:sync',
+  STAGE_DISPLAY_GET_STATE: 'stage-display:get-state',
+  STAGE_DISPLAY_STATE_CHANGED: 'stage-display:state-changed',
+  SETTINGS_GET: 'settings:get',
+  SETTINGS_UPDATE: 'settings:update',
+  SETTINGS_RESET_SHORTCUTS: 'settings:reset-shortcuts',
+  PPTX_PREVIEW_IMPORT: 'pptx:preview-import',
+  PPTX_CONVERTER_STATUS: 'pptx:converter-status',
+  PPTX_CANCEL_IMPORT: 'pptx:cancel-import',
+  PPTX_DISCARD_PREVIEW: 'pptx:discard-preview',
+  PPTX_LIST_IMPORTED: 'pptx:list-imported',
+  PPTX_PROGRESS: 'pptx:progress',
+  DECK_LOAD: 'deck:load',
+  DECK_SAVE: 'deck:save',
+  THEMES_GET: 'themes:get',
+  THEMES_SAVE_PRESET: 'themes:save-preset',
+  THEMES_RENAME_PRESET: 'themes:rename-preset',
+  THEMES_DELETE_PRESET: 'themes:delete-preset',
+  THEMES_SET_DEFAULT_PRESET: 'themes:set-default-preset',
+  THEMES_SET_DEFAULT_STYLE: 'themes:set-default-style',
+  MEDIA_GET_CATALOG: 'media:get-catalog',
+  MEDIA_IMPORT: 'media:import',
+  MEDIA_UPDATE_ASSET: 'media:update-asset',
+  MEDIA_DELETE: 'media:delete',
+  MEDIA_CREATE_COLLECTION: 'media:create-collection',
+  MEDIA_RENAME_COLLECTION: 'media:rename-collection',
+  MEDIA_DELETE_COLLECTION: 'media:delete-collection',
+  MEDIA_CLEAR_CACHE: 'media:clear-cache',
+  SONGS_LIST: 'songs:list',
+  SONGS_SAVE: 'songs:save',
+  SONGS_DELETE: 'songs:delete',
+  SONGS_DIAGNOSTICS: 'songs:diagnostics',
+  BIBLE_TRANSLATIONS: 'bible:translations',
+  BIBLE_BOOKS: 'bible:books',
+  BIBLE_CHAPTER: 'bible:chapter',
+  BIBLE_LOOKUP_REFERENCE: 'bible:lookup-reference',
+  BIBLE_SEARCH_KEYWORDS: 'bible:search-keywords',
+  DEBUG_GET_SNAPSHOT: 'debug:get-snapshot',
+  DEBUG_CLEAR: 'debug:clear'
+} as const
+
+export interface PresentationApi {
+  getDisplays: () => Promise<DisplayInfo[]>
+  onDisplaysChanged: (callback: (displays: DisplayInfo[]) => void) => () => void
+  startPresentation: (payload: StartPresentationPayload) => Promise<PresentationActionResult>
+  stopPresentation: () => Promise<PresentationState>
+  updateLiveSlide: (slide: Slide | null) => Promise<PresentationState>
+  setOutputMode: (mode: OutputMode) => Promise<PresentationState>
+  getPresentationState: () => Promise<PresentationState>
+  onPresentationStateChanged: (callback: (state: PresentationState) => void) => () => void
+  openStageDisplay: () => Promise<void>
+  closeStageDisplay: () => Promise<void>
+  syncStageDisplay: (payload: StageDisplaySyncPayload) => Promise<void>
+  getStageDisplayState: () => Promise<StageDisplayState>
+  onStageDisplayStateChanged: (callback: (state: StageDisplayState) => void) => () => void
+  getSettings: () => Promise<AppSettings>
+  updateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>
+  resetShortcuts: () => Promise<AppSettings>
+  importPptxPreview: () => Promise<PptxImportPreviewResult>
+  getPptxConverterStatus: () => Promise<PptxConverterStatus>
+  cancelPptxImport: () => Promise<void>
+  discardPptxPreview: (presentationId: string) => Promise<void>
+  listImportedPresentations: () => Promise<ImportedPresentationMeta[]>
+  onPptxImportProgress: (callback: (progress: PptxImportProgress) => void) => () => void
+  loadActiveDeck: () => Promise<Slide[]>
+  saveActiveDeck: (slides: Slide[]) => Promise<void>
+  getThemeCatalog: () => Promise<ThemeCatalogSnapshot>
+  saveStylePreset: (name: string, style: SlideStyle) => Promise<ThemeCatalogSnapshot>
+  renameStylePreset: (presetId: string, name: string) => Promise<ThemeCatalogSnapshot>
+  deleteStylePreset: (presetId: string) => Promise<ThemeCatalogSnapshot>
+  setDefaultStylePreset: (presetId: string) => Promise<ThemeCatalogSnapshot>
+  setDefaultSlideStyle: (style: SlideStyle) => Promise<ThemeCatalogSnapshot>
+  getMediaCatalog: () => Promise<MediaCatalogSnapshot>
+  importMediaAssets: (collectionId?: string | null) => Promise<ImportMediaResult>
+  updateMediaAsset: (assetId: string, patch: MediaAssetPatch) => Promise<MediaCatalogResult>
+  deleteMediaAsset: (assetId: string, referencedIds: string[]) => Promise<MediaCatalogResult>
+  createMediaCollection: (name: string) => Promise<MediaCatalogResult>
+  renameMediaCollection: (collectionId: string, name: string) => Promise<MediaCatalogResult>
+  deleteMediaCollection: (collectionId: string) => Promise<MediaCatalogResult>
+  clearMediaCache: (activeAssetIds: string[]) => Promise<MediaCatalogResult>
+  listSongs: () => Promise<SongLibraryLoadResult>
+  saveSong: (song: Song) => Promise<SaveSongResult>
+  deleteSong: (songId: string) => Promise<DeleteSongResult>
+  getSongDiagnostics: () => Promise<SongPersistenceDiagnostics>
+  listBibleTranslations: () => Promise<BibleTranslationMeta[]>
+  getBibleBooks: (translationId: string) => Promise<BibleBookSummary[]>
+  getBibleChapter: (
+    translationId: string,
+    bookId: string,
+    chapter: number
+  ) => Promise<BibleChapterData | null>
+  lookupBibleReference: (translationId: string, reference: string) => Promise<BiblePassageResult>
+  searchBibleKeywords: (
+    translationId: string,
+    query: string,
+    limit?: number
+  ) => Promise<BibleSearchHit[]>
+  getDebugSnapshot?: () => Promise<MainDebugSnapshot>
+  clearDebugEvents?: () => Promise<void>
+}

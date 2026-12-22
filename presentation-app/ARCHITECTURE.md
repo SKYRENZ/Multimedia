@@ -1,0 +1,146 @@
+# Architecture
+
+## Project Structure
+
+```
+presentation-app/
+├── resources/
+│   └── bibles/
+│       └── eng-web.json              # Verified Public Domain World English Bible (eBible.org 2020)
+├── src/
+│   ├── shared/
+│   │   ├── types.ts                  # Slide union, Song, Bible, MediaAsset, MediaCollection types
+│   │   └── ipc.ts                    # Typed IPC channel names and PresentationApi contract
+│   ├── main/
+│   │   ├── index.ts                  # Electron lifecycle, main BrowserWindow, IPC registration
+│   │   ├── DisplayManager.ts         # Native screen API wrapper and display hot-plug detection
+│   │   ├── PresentationManager.ts    # Fullscreen output BrowserWindow lifecycle and state sync
+│   │   ├── MediaManager.ts           # Unified media storage, migration, streaming stage-media:// protocol
+│   │   ├── SongManager.ts            # Persistent local Song Library storage under userData/songs
+│   │   └── BibleManager.ts           # Offline Bible loader, reference parser, and keyword search
+│   ├── preload/
+│   │   ├── index.ts                  # contextBridge exposing strictly typed window.api
+│   │   └── index.d.ts                # TypeScript global Window.api declaration
+│   └── renderer/
+│       ├── index.html                # App shell HTML with CSP (allows stage-media: for img & media)
+│       └── src/
+│           ├── main.tsx              # React root
+│           ├── App.tsx               # Routes between OperatorApp (Presentation / Song Library / Bible / Media Library) and PresentationOutput
+│           ├── assets/main.css       # Tailwind CSS v4 entry and base styles
+│           ├── hooks/
+│           │   └── useKeyboardShortcuts.ts # Centralized operator keyboard navigation
+│           ├── utils/
+│           │   ├── songSlides.ts     # Song presentation-order slide generator
+│           │   └── bibleSlides.ts    # Scripture slide generator with verse-boundary auto-split
+│           ├── store/
+│           │   ├── slideStore.ts     # Zustand store for active presentation slides & live state
+│           │   ├── songStore.ts      # Zustand store for Song Library editing & debounced persistence
+│           │   ├── bibleStore.ts     # Zustand store for Bible UI & selection state
+│           │   └── mediaStore.ts     # Unified Zustand store for Media Library & Background picker
+│           └── components/
+│               ├── SlideRenderer.tsx # Logical 1920x1080 16:9 multi-layer slide renderer (blank, text, bible + image/video bg)
+│               ├── PresentationOutput.tsx # Fullscreen output window view (?mode=presentation)
+│               ├── TopToolbar.tsx    # App title, workspace switcher, Monitor, Nav, Go Live, Present/Stop
+│               ├── SlideSidebar.tsx  # Memoized thumbnails, Blue/Green states, context menu, drag-drop
+│               ├── SlideWorkspace.tsx# 16:9 slide preview and monitor warnings
+│               ├── SlidePropertiesPanel.tsx # Collapsible right-hand Content/Scripture & Background sections
+│               ├── TextEditorPanel.tsx # Text content & typography formatting controls
+│               ├── BackgroundPanel.tsx # Unified media picker, solid/image/video bg, fit, opacity, overlay
+│               ├── SongLibraryView.tsx # 3-column Song Library
+│               ├── BibleView.tsx     # 3-column Bible browser, reference/keyword search, preview, Quick Go Live
+│               ├── MediaLibraryView.tsx # 3-column Unified Media Library (collections, tags, favorites, preview)
+│               ├── ColorControl.tsx  # Shared color picker + validated hex input
+│               └── StatusBar.tsx     # Connected displays, output monitor, Live Slide X / Total
+├── ARCHITECTURE.md
+└── PROJECT_CONTEXT.md
+```
+
+## Unified Media Library Architecture
+
+- **Single Source of Truth**: `MediaManager` (`src/main/MediaManager.ts`) manages all media files and metadata in `app.getPath('userData')/media/catalog.json`, while `useMediaStore` (`src/renderer/src/store/mediaStore.ts`) exposes the shared catalog and disk-measured `MediaStorageStats` to both `MediaLibraryView` and `BackgroundPanel`.
+- **Managed Storage Layout & Future Linked Mode**:
+  - `userData/media/images/` — permanent imported images (`PNG`, `JPG`, `JPEG`, `WebP`, `GIF`, `BMP`, `AVIF` <= 50 MB).
+  - `userData/media/videos/` — permanent imported videos (`MP4`, `WebM`, and runtime-decodable `MOV` <= 2 GB).
+  - `userData/media/thumbnails/` — temporary, rebuildable 320px static image & video thumbnail cache (animated GIFs use a static frame in thumbnails while preserving animation in full asset views).
+  - `userData/media/catalog.json` — metadata, collections, favorites, and tags.
+  - `MediaAsset` includes `storageMode: 'managed' | 'linked'` and `fileReference` (defaulting to `'managed'`) to prepare for future Linked Storage without duplicating or restructuring existing assets.
+- **Centralized Format Allowlist, Validation & Import Contract**:
+  - `src/shared/mediaFormats.ts` defines the single allowlist shared by the native file picker (`All Supported Media`, `Images`, `Videos` filters) and main-process validation. SVG is intentionally excluded.
+  - Each file is validated independently for extension, existence/size, magic-byte header (explicitly rejecting `MZ`/`ELF`/`#!` executables and disguised files), streaming SHA-256 duplicate detection, and actual decodability (`nativeImage` for PNG/JPEG/BMP; hidden sandboxed Chromium runtime probe `stage-media://probe/index.html` + `stage-media://staging/<token>` for GIF, WebP, AVIF, MP4, WebM, MOV).
+  - `ImportMediaResult` uses a single standardized contract `{ success, canceled, totalSelected, importedAssets, skippedAssets, failedFiles, errors, catalog }` across main, preload, and `useMediaStore`.
+  - Root cause of `"Cannot read properties of undefined (reading 'assets')"`: `useMediaStore` directly accessed `result.catalog.assets` without validating the IPC response contract (e.g. when `result.catalog` was missing/undefined from a contract mismatch or failed response). `MediaManager` now always populates `catalog` on every return path and `useMediaStore` validates the catalog object with a `loadCatalog()` fallback.
+- **Cache Management & Storage Calculations**:
+  - Permanent media (`images/` + `videos/`) is strictly separated from temporary cache (`thumbnails/`).
+  - `MediaManager.refreshStorageStats()` measures actual file sizes on disk after init, import, delete, and cache clear—avoiding filesystem scans during React renders.
+  - `clearThumbnailCache(activeAssetIds)` deletes only rebuildable thumbnails not required by active live output, never touching original images, videos, or `catalog.json`.
+- **Restricted Streaming Protocol (`stage-media://`)**:
+  - Serves `stage-media://thumb/<id>` (falling back to original image if thumbnail was cleared) and `stage-media://asset/<id>` with HTTP `Range` (`206 Partial Content`) streaming via `Readable.toWeb(createReadStream(...))`.
+  - Enforces strict UUID-like ID validation to prevent path traversal.
+- **Phase 4 → Phase 7 Migration**:
+  - Migrates legacy Phase 4 v1 array catalogs (backing up to `catalog.v1.bak.json`) and moves files from legacy `media/assets/` and `media/thumbs/` into `media/images/`, `media/videos/`, and `media/thumbnails/` while preserving asset IDs and slide references.
+- **Usage Tracking & Safe Deletion**:
+  - Usage counts are derived authoritatively from `useSlideStore.slides` and `liveSlideSnapshot` rather than stored counters.
+  - `deleteAsset` blocks deletion if the asset is referenced by any slide or currently live, and deletes collections without touching physical files.
+- **Preview vs Live Protection**:
+  - Browsing, previewing images/videos, editing display names/tags/favorites, and clicking **Apply as Background** update only metadata or operator preview—live projector output remains untouched until explicit presentation actions.
+
+## Song Library Persistence & Data-Loss Safeguards
+
+- **Storage Location**: `SongManager` (`src/main/SongManager.ts`) stores songs in `app.getPath('userData')/songs/songs.json` and writes a backup to `songs.bak.json` before every save/delete.
+- **Load-State Protection**: `SongManager` tracks `storageStatus` (`'loading' | 'loaded-empty' | 'loaded' | 'load-failed' | 'corrupted'`). When `songs.json` fails to read or parse, the original file is preserved untouched and all writes/deletes are blocked so an empty state can never overwrite existing songs.
+- **Serialized Atomic Writes & Autosave Flush**: Concurrent writes are serialized via `writeQueue` using `.tmp` + `rename` (with Windows `EPERM`/`EBUSY` fallback), rolling back in-memory state if persistence fails. `useSongStore` tracks explicit save status (`Unsaved Changes`, `Saving...`, `Saved`, `Save Failed` + **Retry Save**), flushes pending 600ms debounced edits on `beforeunload`, and requires inline confirmation before deleting a song.
+
+## Phase 8: Advanced Presentation Controls & Stage Display
+
+- **Centralized Output Mode (`OutputMode`)**: `PresentationManager` (`src/main/PresentationManager.ts`) manages a single active `outputMode` (`'normal' | 'black' | 'clear' | 'frozen'`) alongside `activeSlide` and `frozenSlide`:
+  - **Normal**: Projects `activeSlide` with video playing normally.
+  - **Black**: Displays solid `#000000`, hiding all text, images, video, and references while preserving `activeSlide`.
+  - **Clear**: Displays the configured `clearBackgroundColor` empty canvas without slide content, preserving `activeSlide`.
+  - **Freeze**: Captures `frozenSlide` when entering `'frozen'` and passes `paused={true}` to `SlideRenderer` so video playback pauses in place without losing position; subsequent preview or Go Live updates modify `activeSlide` without altering the frozen projector frame until Normal is restored.
+- **Stage Display (`StageDisplayView`)**: Separate operator window (`?mode=stage-display`) displaying actual Live content, Next slide, Current Reference, and `LIVE | BLACK | CLEAR | FROZEN | OFFLINE` badge in high-contrast typography.
+- **Monitor Disconnection Recovery**: If the active projector monitor disconnects, `PresentationManager` destroys the lost output window, preserves `activeSlide`, sets `connectionStatus: 'disconnected'`, and displays an operator warning—never redirecting public output onto the operator's primary monitor.
+- **Keyboard Shortcuts & Settings (`SettingsManager`)**: Persists customizable shortcuts (`ArrowRight`, `ArrowLeft`, `Space`, `B`, `C`, `F`, `Enter`, `Escape`), preferred monitor (`id` + `label`), and `clearBackgroundColor` in `userData/settings/settings.json` with duplicate-shortcut conflict detection.
+
+## Offline PowerPoint (.pptx) Import Architecture
+
+- **Validation & Security (`PptxImportManager`)**:
+  - Validates `.pptx` files (`<= 200 MB`), rejects password-protected / legacy `.ppt` OLE2 files (`D0 CF 11 E0`), parses the ZIP central directory safely (enforcing `<= 5000` entries and `<= 500 MB` uncompressed size), and inspects `ppt/presentation.xml` (`<p:sldSz>`) for exact aspect ratio (`16:9`, `4:3`, etc.).
+  - Scans slide XMLs for animations (`<p:timing>`), transitions (`<p:transition>`), embedded audio/video, and `vbaProject.bin` macros (never executed) to display clear conversion warnings.
+- **Offline Conversion Pipeline & Bundled Runtime**:
+  - `PptxImportManager` resolves converters in strict priority:
+    1. **Bundled**: `process.resourcesPath/converters` (packaged) or `resources/converters/<win|mac>` (dev), supporting Windows (`libreoffice/program/soffice.exe` + `poppler/Library/bin/pdftoppm.exe`) and macOS (`libreoffice/LibreOffice.app/Contents/MacOS/soffice` + `poppler/bin/pdftoppm` with `DYLD_LIBRARY_PATH` support).
+    2. **System Fallback**: System-installed LibreOffice / `pdftoppm`.
+    3. **Unavailable**: Returns `PptxConverterStatus` (`available: false`) with troubleshooting and Retry.
+  - Uses `-env:UserInstallation=<pathToFileURL(profileDir)>` inside a per-import temp directory for concurrent isolation, prevents simultaneous imports (`isImporting`), and cleans up temp directories on completion, timeout, or cancellation.
+  - `scripts/stage-converters.ps1` (Windows) and `scripts/stage-converters-mac.sh` (macOS) download official LibreOffice `25.8.7` (MPL-2.0, SHA-256 verified) and Poppler (GPL-2.0+) into `resources/converters/{win,mac}/`, packaged via `electron-builder.yml` platform-specific `extraResources` alongside `resources/licenses/THIRD_PARTY_NOTICES.md`.
+- **Cross-Platform Packaging & CI**:
+  - `electron-builder.yml` targets Windows (`nsis` + `portable` x64 -> `release/windows/`) and macOS (`dmg` + `zip` x64/arm64 -> `release/macos/`) with `hardenedRuntime`, `entitlements.mac.plist`, and optional CI signing/notarization via environment variables (`.github/workflows/release.yml`).
+  - `PresentationManager` uses `simpleFullscreen` on macOS (`darwin`) so fullscreen output stays pinned to the selected external display without triggering macOS Space transitions.
+- **Storage, Aspect Ratio & Persistence**:
+  - Stores imported presentation assets in `userData/presentations/assets/<id>/`, thumbnails in `userData/presentations/thumbs/<id>/`, catalog metadata in `userData/presentations/catalog.json`, and active deck state in `userData/presentations/active-deck.json` (with `active-deck.bak.json` backup), served via `stage-media://pptx/<id>/<slideNumber>` and `stage-media://pptx-thumb/<id>/<slideNumber>`.
+  - `SlideRenderer` renders imported slides with `fit: 'contain'` inside the `1920×1080` logical canvas so `4:3` presentations keep their exact proportions without stretching into `16:9`.
+
+## Global Slide Styling & Theme Presets
+
+- **Style Inheritance Hierarchy**: `Individual Slide Override (hasCustomStyleOverride) > Song Style (song.style) > Presentation Style (presentationStyle) > Default Style (defaultStyle)`.
+- **Global Style Properties (`SlideStyle`)**:
+  - **Typography**: `fontFamily` (with CSS fallbacks via `mapFontFamilyWithFallback`), `fontSize`, `fontWeight`, `textColor`, `horizontalAlign`, `verticalAlign`, `lineHeight`, and `textShadow`.
+  - **Background**: Reuses `SlideBackground` (`solid`, `image`, `video`, `fit`, `imageOpacity`, `overlay`) and `useMediaStore` without duplicating media management.
+  - **Layout**: `marginX`, `marginY`, and `maxWidthPercent` in logical `1920×1080` coordinates inside `SlideRenderer`.
+- **Presets & Persistence (`ThemeManager`)**:
+  - `ThemeManager` (`src/main/ThemeManager.ts`) persists `StylePreset[]` (including starter presets `Classic Worship`, `Dark Worship`, `Youth Service`, `Minimal Scripture`) and `defaultStyle` in `userData/themes/themes.json` with `themes.bak.json` backups.
+  - `Song.style` is persisted directly in `userData/songs/songs.json` without resetting existing song data.
+- **Bulk Updates & Undo**:
+  - `StyleEditorModal` (`src/renderer/src/components/StyleEditorModal.tsx`) supports `This Song`, `Current Presentation`, and `Default Style` scopes, previews changes live without affecting the projector, shows affected slide counts, preserves slide IDs/order/lyrics/references, and supports **Undo Bulk Style** via `useSlideStore.styleUndoStack`.
+  - Individual slides with `hasCustomStyleOverride` can be reset in `SlidePropertiesPanel` (**Reset to Song Style**, **Reset to Presentation Style**, **Reset to Default Style**).
+
+## Temporary Developer Debug Panel (Dev-Only)
+
+- Verified tree-shaken out of production renderer bundles (`out/renderer/assets/*.js`).
+- Maintains a bounded 100-event ring buffer, sanitizes `<userHome>` paths, captures renderer `error`/`unhandledrejection` and media import stages, and copies a plain-text `STAGEPRESENTER DEBUG REPORT`.
+
+## Slide Transitions
+
+- **Per-Slide Transition Model (`SlideTransition`)**: Stored optionally on `BlankSlide`, `TextSlide`, and `BibleSlide` (`src/shared/types.ts`) with safe default `DEFAULT_SLIDE_TRANSITION` (`{ effect: 'fade', durationMs: 500, direction: 'left' }`) in `useSlideStore`. Supported effects: `none`, `fade`, `push` (`left | right | up | down`), `wipe` (`left | right | up | down`), and `zoom`.
+- **Dual-Layer Projector Engine (`PresentationOutput.tsx`)**: Executes GPU-accelerated CSS `opacity`, `transform`, and `clip-path` transitions across `outgoingSlide` and `displayedSlide` layers when live slide changes occur (`Go Live`, `Next`, `Previous`, or live slide updates), using `requestAnimationFrame` and timeout cleanup to prevent overlapping transitions on rapid navigation. Respects `prefers-reduced-motion`, preserves `StageDisplayView` synchronization to `activeSlide`, and passes `paused={state.outputMode === 'frozen'}` to `SlideRenderer` so video playback behavior is preserved.
+- **Operator Controls (`SlidePropertiesPanel.tsx`)**: Provides a collapsible **Transitions** section with effect selector, duration control, direction selector (for `push`/`wipe`), and an interactive transition preview without animating ordinary operator slide selection.

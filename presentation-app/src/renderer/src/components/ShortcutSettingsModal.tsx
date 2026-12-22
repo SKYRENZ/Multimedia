@@ -1,0 +1,178 @@
+import { useEffect, useState } from 'react'
+import type { ShortcutAction, ShortcutMap } from '@shared/types'
+import { formatShortcutCode } from '../hooks/useKeyboardShortcuts'
+import { ColorControl } from './ColorControl'
+
+const ACTION_LABELS: { action: ShortcutAction; label: string }[] = [
+  { action: 'nextSlide', label: 'Next Slide' },
+  { action: 'previousSlide', label: 'Previous Slide' },
+  { action: 'advanceSlide', label: 'Advance Slide' },
+  { action: 'goLive', label: 'Send Selected Slide Live' },
+  { action: 'toggleBlack', label: 'Toggle Black Screen' },
+  { action: 'toggleClear', label: 'Toggle Clear Output' },
+  { action: 'toggleFreeze', label: 'Toggle Freeze Output' },
+  { action: 'escapeMode', label: 'Exit Output Mode / Stop' }
+]
+
+interface ShortcutSettingsModalProps {
+  isOpen: boolean
+  shortcuts: ShortcutMap
+  clearBackgroundColor: string
+  onClose: () => void
+  onUpdateShortcuts: (next: ShortcutMap) => Promise<void>
+  onResetShortcuts: () => Promise<void>
+  onUpdateClearColor: (hex: string) => Promise<void>
+}
+
+export function ShortcutSettingsModal({
+  isOpen,
+  shortcuts,
+  clearBackgroundColor,
+  onClose,
+  onUpdateShortcuts,
+  onResetShortcuts,
+  onUpdateClearColor
+}: ShortcutSettingsModalProps): React.JSX.Element | null {
+  const [listeningAction, setListeningAction] = useState<ShortcutAction | null>(null)
+  const [conflictError, setConflictError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!isOpen || !listeningAction) return
+
+    const handleKeyDown = (e: KeyboardEvent): void => {
+      e.preventDefault()
+      e.stopPropagation()
+
+      if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') {
+        return
+      }
+
+      const code = e.code
+      const duplicate = ACTION_LABELS.find(
+        (item) => item.action !== listeningAction && shortcuts[item.action] === code
+      )
+      if (duplicate) {
+        setConflictError(
+          `Shortcut "${formatShortcutCode(code)}" is already assigned to "${duplicate.label}".`
+        )
+        setListeningAction(null)
+        return
+      }
+
+      setConflictError(null)
+      setListeningAction(null)
+      void onUpdateShortcuts({
+        ...shortcuts,
+        [listeningAction]: code
+      })
+    }
+
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true)
+    }
+  }, [isOpen, listeningAction, shortcuts, onUpdateShortcuts])
+
+  if (!isOpen) return null
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Presentation Shortcuts & Output Settings"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+    >
+      <div className="w-full max-w-lg rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
+          <h2 className="text-sm font-semibold">Keyboard Shortcuts & Output Settings</h2>
+          <button
+            type="button"
+            onClick={() => {
+              setListeningAction(null)
+              setConflictError(null)
+              onClose()
+            }}
+            className="cursor-pointer rounded px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+          >
+            ×
+          </button>
+        </div>
+
+        <div className="max-h-[70vh] space-y-4 overflow-y-auto p-4">
+          {conflictError && (
+            <div className="rounded border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+              {conflictError}
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-2 px-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+              <span>Action</span>
+              <span className="text-right">Assigned Shortcut</span>
+            </div>
+
+            {ACTION_LABELS.map(({ action, label }) => {
+              const isListening = listeningAction === action
+              return (
+                <div
+                  key={action}
+                  className="flex items-center justify-between rounded-md border border-zinc-800 bg-zinc-950/60 px-3 py-2 text-xs"
+                >
+                  <span className="text-zinc-200">{label}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConflictError(null)
+                      setListeningAction(isListening ? null : action)
+                    }}
+                    className={`cursor-pointer rounded border px-2.5 py-1 font-mono text-[11px] ${
+                      isListening
+                        ? 'border-sky-500 bg-sky-500/20 text-sky-300'
+                        : 'border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700'
+                    }`}
+                  >
+                    {isListening ? 'Press a key...' : formatShortcutCode(shortcuts[action])}
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="border-t border-zinc-800 pt-3">
+            <ColorControl
+              id="clear-output-bg-color"
+              label="Clear Output Background Color"
+              value={clearBackgroundColor}
+              onChange={(hex) => void onUpdateClearColor(hex)}
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between border-t border-zinc-800 px-4 py-3">
+          <button
+            type="button"
+            onClick={() => {
+              setConflictError(null)
+              setListeningAction(null)
+              void onResetShortcuts()
+            }}
+            className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+          >
+            Reset to Defaults
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setListeningAction(null)
+              onClose()
+            }}
+            className="cursor-pointer rounded-md bg-sky-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
