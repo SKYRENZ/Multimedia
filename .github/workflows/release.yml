@@ -37,9 +37,15 @@ jobs:
 
       - name: Build Windows NSIS & Portable installers
         env:
-          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: npm run dist:win
+          SIGNING_CERT_LINK: ${{ secrets.WIN_CSC_LINK }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_CERT_LINK" ] && [ -n "$SIGNING_CERT_PASSWORD" ]; then
+            export CSC_LINK="$SIGNING_CERT_LINK"
+            export CSC_KEY_PASSWORD="$SIGNING_CERT_PASSWORD"
+          fi
+          npm run dist:win
+        shell: bash
 
       - name: Upload Windows installers
         uses: actions/upload-artifact@v4
@@ -84,16 +90,27 @@ jobs:
 
       - name: Build macOS DMG & ZIP (${{ matrix.arch }})
         env:
-          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SIGNING_CERT_LINK: ${{ secrets.MAC_CSC_LINK }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID_SECRET: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD_SECRET: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID_SECRET: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          if [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
-            npm run build && npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.notarize=true
+          unset CSC_LINK CSC_KEY_PASSWORD CSC_NAME APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+          if [ -n "$SIGNING_CERT_LINK" ] && [ -n "$SIGNING_CERT_PASSWORD" ]; then
+            export CSC_LINK="$SIGNING_CERT_LINK"
+            export CSC_KEY_PASSWORD="$SIGNING_CERT_PASSWORD"
+            if [ -n "$APPLE_ID_SECRET" ] && [ -n "$APPLE_APP_PASSWORD_SECRET" ] && [ -n "$APPLE_TEAM_ID_SECRET" ]; then
+              export APPLE_ID="$APPLE_ID_SECRET"
+              export APPLE_APP_SPECIFIC_PASSWORD="$APPLE_APP_PASSWORD_SECRET"
+              export APPLE_TEAM_ID="$APPLE_TEAM_ID_SECRET"
+              npm run build && npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.notarize=true
+            else
+              npm run build && npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.notarize=false
+            fi
           else
-            npm run dist:mac:${{ matrix.arch }}
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            npm run build && npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.identity=null -c.mac.notarize=false
           fi
 
       - name: Upload macOS installers

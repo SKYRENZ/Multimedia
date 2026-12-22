@@ -76,16 +76,31 @@ jobs:
 
       - name: Package macOS DMG & ZIP (${{ matrix.arch }})
         env:
-          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SIGNING_CERT_LINK: ${{ secrets.MAC_CSC_LINK }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID_SECRET: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD_SECRET: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID_SECRET: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          if [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
-            npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.notarize=true
+          unset CSC_LINK CSC_KEY_PASSWORD CSC_NAME APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+          if [ -n "$SIGNING_CERT_LINK" ] && [ -n "$SIGNING_CERT_PASSWORD" ]; then
+            echo "Signing credentials detected: building signed macOS installers."
+            export CSC_LINK="$SIGNING_CERT_LINK"
+            export CSC_KEY_PASSWORD="$SIGNING_CERT_PASSWORD"
+            if [ -n "$APPLE_ID_SECRET" ] && [ -n "$APPLE_APP_PASSWORD_SECRET" ] && [ -n "$APPLE_TEAM_ID_SECRET" ]; then
+              echo "Notarization credentials detected: enabling Apple notarization."
+              export APPLE_ID="$APPLE_ID_SECRET"
+              export APPLE_APP_SPECIFIC_PASSWORD="$APPLE_APP_PASSWORD_SECRET"
+              export APPLE_TEAM_ID="$APPLE_TEAM_ID_SECRET"
+              npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.notarize=true
+            else
+              echo "Notarization credentials not configured: signing without notarization."
+              npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.notarize=false
+            fi
           else
-            npx electron-builder --mac dmg zip --${{ matrix.arch }}
+            echo "No Apple Developer signing credentials configured: building unsigned macOS installers."
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.identity=null -c.mac.notarize=false
           fi
 
       - name: Verify packaged macOS artifacts and converters
