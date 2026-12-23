@@ -56,22 +56,33 @@ jobs:
             Write-Host "Verification build for package.json version $pkgVersion (non-tag run)."
           }
 
-      - name: Stage Windows LibreOffice & Poppler converters if missing
+      - name: Restore Windows x64 converter cache
+        id: converter-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: presentation-app/resources/converters/win
+          key: selah-converters-windows-x64-lo25.8.7-poppler24.08.0-0
+
+      - name: Verify or stage Windows LibreOffice & Poppler converters
         shell: pwsh
         run: |
-          $soffice = "resources\converters\win\libreoffice\program\soffice.exe"
-          $pdftoppm = "resources\converters\win\poppler\Library\bin\pdftoppm.exe"
-          if (-not (Test-Path $soffice) -or -not (Test-Path $pdftoppm)) {
-            Write-Host "Staging missing Windows offline converters..."
-            powershell -ExecutionPolicy Bypass -File scripts/stage-converters.ps1
+          if ("${{ steps.converter-cache.outputs.cache-hit }}" -eq "true") {
+            Write-Host "[Converter Cache] Windows x64 cache restored."
           } else {
-            Write-Host "Using existing staged Windows converters."
+            Write-Host "[Converter Cache] Windows x64 cache miss. Checking local files or downloading converters."
           }
-          if (-not (Test-Path $soffice)) { throw "Missing required converter: $soffice" }
-          if (-not (Test-Path $pdftoppm)) { throw "Missing required converter: $pdftoppm" }
+          powershell -ExecutionPolicy Bypass -File scripts/stage-converters.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "resources\licenses\THIRD_PARTY_NOTICES.md")) {
             throw "Missing required license file: resources\licenses\THIRD_PARTY_NOTICES.md"
           }
+
+      - name: Save Windows x64 converter cache
+        if: steps.converter-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: presentation-app/resources/converters/win
+          key: selah-converters-windows-x64-lo25.8.7-poppler24.08.0-0
 
       - name: Run TypeScript, ESLint, Prettier, and Production Build
         run: |
@@ -80,7 +91,7 @@ jobs:
           npx prettier --check .
           npm run build
 
-      - name: Clean stale Windows release directory
+      - name: Clean and prepare Windows release output directory
         shell: pwsh
         run: |
           if (Test-Path "release") {
@@ -95,6 +106,14 @@ jobs:
               }
             }
           }
+          New-Item -ItemType Directory -Force -Path "release\windows" | Out-Null
+          $probe = "release\windows\.write-test"
+          Set-Content -LiteralPath $probe -Value "ok" -NoNewline
+          if (-not (Test-Path $probe)) {
+            throw "Failed to verify write permission in release\windows."
+          }
+          Remove-Item -LiteralPath $probe -Force
+          Write-Host "Prepared writable output directory: release\windows"
 
       - name: Package Windows NSIS & Portable (non-publishing)
         env:
@@ -102,6 +121,11 @@ jobs:
           SIGNING_CERT_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         shell: pwsh
         run: |
+          foreach ($buildFile in @("out\main\index.js", "out\preload\index.js", "out\renderer\index.html")) {
+            if (-not (Test-Path $buildFile)) {
+              throw "Missing production build output: $buildFile"
+            }
+          }
           Remove-Item Env:CSC_LINK -ErrorAction SilentlyContinue
           Remove-Item Env:CSC_KEY_PASSWORD -ErrorAction SilentlyContinue
           Remove-Item Env:WIN_CSC_LINK -ErrorAction SilentlyContinue
@@ -124,7 +148,7 @@ jobs:
             "release\windows\SELAH-Setup-$v.exe",
             "release\windows\SELAH-Setup-$v.exe.blockmap",
             "release\windows\SELAH-Portable-$v.exe",
-            "release\windows\latest.yml",
+            "release\latest.yml",
             "release\win-unpacked\resources\converters\libreoffice\program\soffice.exe",
             "release\win-unpacked\resources\converters\poppler\Library\bin\pdftoppm.exe",
             "release\win-unpacked\resources\licenses\THIRD_PARTY_NOTICES.md"
@@ -145,7 +169,7 @@ jobs:
             presentation-app/release/windows/SELAH-Setup-*.exe
             presentation-app/release/windows/SELAH-Setup-*.exe.blockmap
             presentation-app/release/windows/SELAH-Portable-*.exe
-            presentation-app/release/windows/latest.yml
+            presentation-app/release/latest.yml
 
   release-windows:
     name: Publish Windows Draft Release (x64 NSIS + Portable)
@@ -183,19 +207,33 @@ jobs:
           }
           "version=$pkgVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-      - name: Stage Windows LibreOffice & Poppler converters if missing
+      - name: Restore Windows x64 converter cache
+        id: converter-cache-release
+        uses: actions/cache/restore@v4
+        with:
+          path: presentation-app/resources/converters/win
+          key: selah-converters-windows-x64-lo25.8.7-poppler24.08.0-0
+
+      - name: Verify or stage Windows LibreOffice & Poppler converters
         shell: pwsh
         run: |
-          $soffice = "resources\converters\win\libreoffice\program\soffice.exe"
-          $pdftoppm = "resources\converters\win\poppler\Library\bin\pdftoppm.exe"
-          if (-not (Test-Path $soffice) -or -not (Test-Path $pdftoppm)) {
-            powershell -ExecutionPolicy Bypass -File scripts/stage-converters.ps1
+          if ("${{ steps.converter-cache-release.outputs.cache-hit }}" -eq "true") {
+            Write-Host "[Converter Cache] Windows x64 cache restored."
+          } else {
+            Write-Host "[Converter Cache] Windows x64 cache miss. Checking local files or downloading converters."
           }
-          if (-not (Test-Path $soffice)) { throw "Missing required converter: $soffice" }
-          if (-not (Test-Path $pdftoppm)) { throw "Missing required converter: $pdftoppm" }
+          powershell -ExecutionPolicy Bypass -File scripts/stage-converters.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "resources\licenses\THIRD_PARTY_NOTICES.md")) {
             throw "Missing required license file: resources\licenses\THIRD_PARTY_NOTICES.md"
           }
+
+      - name: Save Windows x64 converter cache
+        if: steps.converter-cache-release.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: presentation-app/resources/converters/win
+          key: selah-converters-windows-x64-lo25.8.7-poppler24.08.0-0
 
       - name: Verify code signing credentials for release
         env:
@@ -214,7 +252,7 @@ jobs:
           npx prettier --check .
           npm run build
 
-      - name: Clean stale Windows release directory
+      - name: Clean and prepare Windows release output directory
         shell: pwsh
         run: |
           if (Test-Path "release") {
@@ -229,6 +267,14 @@ jobs:
               }
             }
           }
+          New-Item -ItemType Directory -Force -Path "release\windows" | Out-Null
+          $probe = "release\windows\.write-test"
+          Set-Content -LiteralPath $probe -Value "ok" -NoNewline
+          if (-not (Test-Path $probe)) {
+            throw "Failed to verify write permission in release\windows."
+          }
+          Remove-Item -LiteralPath $probe -Force
+          Write-Host "Prepared writable output directory: release\windows"
 
       - name: Build, Sign, and Publish Windows Draft Release
         env:
@@ -237,6 +283,11 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         shell: pwsh
         run: |
+          foreach ($buildFile in @("out\main\index.js", "out\preload\index.js", "out\renderer\index.html")) {
+            if (-not (Test-Path $buildFile)) {
+              throw "Missing production build output: $buildFile"
+            }
+          }
           npx electron-builder --win nsis portable --publish always
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -245,7 +296,7 @@ jobs:
             "release\windows\SELAH-Setup-$v.exe",
             "release\windows\SELAH-Setup-$v.exe.blockmap",
             "release\windows\SELAH-Portable-$v.exe",
-            "release\windows\latest.yml"
+            "release\latest.yml"
           )) {
             if (-not (Test-Path $path)) {
               throw "Missing published Windows artifact: $path"

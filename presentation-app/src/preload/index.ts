@@ -9,6 +9,9 @@ import type {
   DisplayInfo,
   LibraryImportMode,
   LibraryTransferProgress,
+  ModuleWindowAction,
+  ModuleWindowId,
+  ModuleWindowsState,
   MediaAssetPatch,
   OutputMode,
   PptxImportProgress,
@@ -316,6 +319,36 @@ const api: PresentationApi = {
     ipcRenderer.on(IPC_CHANNELS.UPDATES_STATE_CHANGED, listener)
     return () => {
       ipcRenderer.removeListener(IPC_CHANNELS.UPDATES_STATE_CHANGED, listener)
+    }
+  },
+
+  openModuleWindow: (id: ModuleWindowId) => ipcRenderer.invoke(IPC_CHANNELS.MODULE_WINDOW_OPEN, id),
+
+  closeModuleWindow: (id: ModuleWindowId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MODULE_WINDOW_CLOSE, id),
+
+  getModuleWindowState: () => ipcRenderer.invoke(IPC_CHANNELS.MODULE_WINDOW_GET_STATE),
+
+  onModuleWindowStateChanged: (callback: (state: ModuleWindowsState) => void) => {
+    const listener = (_event: IpcRendererEvent, state: ModuleWindowsState): void => {
+      callback(state)
+    }
+    ipcRenderer.on(IPC_CHANNELS.MODULE_WINDOW_STATE_CHANGED, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.MODULE_WINDOW_STATE_CHANGED, listener)
+    }
+  },
+
+  sendModuleWindowAction: (action: ModuleWindowAction) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MODULE_WINDOW_ACTION, action),
+
+  onModuleWindowAction: (callback: (action: ModuleWindowAction) => void) => {
+    const listener = (_event: IpcRendererEvent, action: ModuleWindowAction): void => {
+      callback(action)
+    }
+    ipcRenderer.on(IPC_CHANNELS.MODULE_WINDOW_ACTION_RECEIVED, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.MODULE_WINDOW_ACTION_RECEIVED, listener)
     }
   }
 }

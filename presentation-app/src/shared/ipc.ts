@@ -30,6 +30,9 @@ import type {
   MediaAssetPatch,
   MediaCatalogResult,
   MediaCatalogSnapshot,
+  ModuleWindowAction,
+  ModuleWindowId,
+  ModuleWindowsState,
   OutputMode,
   PptxConverterStatus,
   PptxImportPreviewResult,
@@ -71,6 +74,12 @@ export const IPC_CHANNELS = {
   SETTINGS_GET: 'settings:get',
   SETTINGS_UPDATE: 'settings:update',
   SETTINGS_RESET_SHORTCUTS: 'settings:reset-shortcuts',
+  MODULE_WINDOW_OPEN: 'module-window:open',
+  MODULE_WINDOW_CLOSE: 'module-window:close',
+  MODULE_WINDOW_GET_STATE: 'module-window:get-state',
+  MODULE_WINDOW_STATE_CHANGED: 'module-window:state-changed',
+  MODULE_WINDOW_ACTION: 'module-window:action',
+  MODULE_WINDOW_ACTION_RECEIVED: 'module-window:action-received',
   PPTX_PREVIEW_IMPORT: 'pptx:preview-import',
   PPTX_CONVERTER_STATUS: 'pptx:converter-status',
   PPTX_CANCEL_IMPORT: 'pptx:cancel-import',
@@ -261,6 +270,12 @@ export interface PresentationApi {
   dismissUpdateNotification: (version: string) => Promise<UpdateStateSnapshot>
   openUpdateReleasePage: () => Promise<void>
   onUpdateStateChanged: (callback: (state: UpdateStateSnapshot) => void) => () => void
+  openModuleWindow: (id: ModuleWindowId) => Promise<ModuleWindowsState>
+  closeModuleWindow: (id: ModuleWindowId) => Promise<ModuleWindowsState>
+  getModuleWindowState: () => Promise<ModuleWindowsState>
+  onModuleWindowStateChanged: (callback: (state: ModuleWindowsState) => void) => () => void
+  sendModuleWindowAction: (action: ModuleWindowAction) => Promise<void>
+  onModuleWindowAction: (callback: (action: ModuleWindowAction) => void) => () => void
   getCompatibilitySnapshot?: () => Promise<DevCompatibilitySnapshot>
   runLocalPreflight?: () => Promise<DevCompatibilitySnapshot>
   validateDependencies?: () => Promise<DevCompatibilitySnapshot>
