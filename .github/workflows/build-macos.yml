@@ -3,10 +3,12 @@ name: Build SELAH for macOS
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
     tags:
-      - 'v*'
+      - 'v*.*.*'
+
+concurrency:
+  group: macos-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-macos:
@@ -68,10 +70,11 @@ jobs:
             exit 1
           fi
 
-      - name: Run Typecheck, Lint, and Production Build
+      - name: Run Typecheck, Lint, Prettier, and Production Build
         run: |
           npm run typecheck
           npm run lint
+          npx prettier --check .
           npm run build
 
       - name: Package macOS DMG & ZIP (${{ matrix.arch }})

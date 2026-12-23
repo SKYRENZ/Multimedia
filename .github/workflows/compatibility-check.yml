@@ -2,11 +2,18 @@ name: Cross-Platform Compatibility Check
 
 on:
   pull_request:
+    branches:
+      - main
+      - Dev1
   push:
     branches:
       - main
       - Dev1
   workflow_dispatch:
+
+concurrency:
+  group: compat-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -14,6 +21,7 @@ permissions:
 jobs:
   windows-compatibility:
     name: Windows Compatibility
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: windows-latest
     defaults:
       run:
@@ -37,13 +45,15 @@ jobs:
           node scripts/validate-deps.mjs
           node scripts/cross-platform-audit.mjs
 
-      - name: Run TypeScript, ESLint, and Production Build
+      - name: Run TypeScript, ESLint, Prettier, and Production Build
         run: |
           npm run typecheck
           npm run lint
+          npx prettier --check .
           npm run build
 
-      - name: Verify Windows packaging & converter configuration (non-publishing)
+      - name: Verify Windows packaging & converter configuration (main / manual only)
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           $soffice = "resources\converters\win\libreoffice\program\soffice.exe"
@@ -58,6 +68,7 @@ jobs:
 
   macos-compatibility:
     name: macOS Compatibility
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: macos-latest
     defaults:
       run:
@@ -81,13 +92,15 @@ jobs:
           node scripts/validate-deps.mjs
           node scripts/cross-platform-audit.mjs
 
-      - name: Run TypeScript, ESLint, and Production Build
+      - name: Run TypeScript, ESLint, Prettier, and Production Build
         run: |
           npm run typecheck
           npm run lint
+          npx prettier --check .
           npm run build
 
-      - name: Verify macOS converters & unpacked packaging (unsigned, non-publishing)
+      - name: Verify macOS converters & unpacked packaging (main / manual only)
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
