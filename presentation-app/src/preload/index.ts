@@ -172,6 +172,18 @@ const api: PresentationApi = {
   setDefaultSlideStyle: (style: SlideStyle) =>
     ipcRenderer.invoke(IPC_CHANNELS.THEMES_SET_DEFAULT_STYLE, style),
 
+  saveSlideTemplate: (params: {
+    name: string
+    category: 'lyrics' | 'scripture'
+    description?: string
+    style: SlideStyle
+    showReference?: boolean
+    showTranslation?: boolean
+  }) => ipcRenderer.invoke(IPC_CHANNELS.THEMES_SAVE_TEMPLATE, params),
+
+  deleteSlideTemplate: (templateId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.THEMES_DELETE_TEMPLATE, templateId),
+
   getMediaCatalog: () => ipcRenderer.invoke(IPC_CHANNELS.MEDIA_GET_CATALOG),
 
   importMediaAssets: (collectionId?: string | null) =>

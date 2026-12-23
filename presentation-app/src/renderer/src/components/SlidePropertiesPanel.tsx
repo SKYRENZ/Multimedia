@@ -71,6 +71,7 @@ export function SlidePropertiesPanel({
   const resetElementPosition = useSlideStore((s) => s.resetElementPosition)
   const duplicateSelectedElements = useSlideStore((s) => s.duplicateSelectedElements)
   const deleteSelectedElements = useSlideStore((s) => s.deleteSelectedElements)
+  const splitSlideIntoMultiple = useSlideStore((s) => s.splitSlideIntoMultiple)
   const clearElementSelection = useSlideStore((s) => s.clearElementSelection)
 
   const elements = slide.elements ?? []
@@ -200,6 +201,7 @@ export function SlidePropertiesPanel({
                       slide={slide}
                       isOverflowing={isOverflowing}
                       onUpdate={onUpdateText}
+                      onSplitSlide={(chunks) => splitSlideIntoMultiple(slide.id, chunks)}
                     />
                   </div>
                 )}

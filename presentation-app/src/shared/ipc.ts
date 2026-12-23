@@ -98,6 +98,8 @@ export const IPC_CHANNELS = {
   THEMES_DELETE_PRESET: 'themes:delete-preset',
   THEMES_SET_DEFAULT_PRESET: 'themes:set-default-preset',
   THEMES_SET_DEFAULT_STYLE: 'themes:set-default-style',
+  THEMES_SAVE_TEMPLATE: 'themes:save-template',
+  THEMES_DELETE_TEMPLATE: 'themes:delete-template',
   MEDIA_GET_CATALOG: 'media:get-catalog',
   MEDIA_IMPORT: 'media:import',
   MEDIA_UPDATE_ASSET: 'media:update-asset',
@@ -194,6 +196,15 @@ export interface PresentationApi {
   deleteStylePreset: (presetId: string) => Promise<ThemeCatalogSnapshot>
   setDefaultStylePreset: (presetId: string) => Promise<ThemeCatalogSnapshot>
   setDefaultSlideStyle: (style: SlideStyle) => Promise<ThemeCatalogSnapshot>
+  saveSlideTemplate: (params: {
+    name: string
+    category: 'lyrics' | 'scripture'
+    description?: string
+    style: SlideStyle
+    showReference?: boolean
+    showTranslation?: boolean
+  }) => Promise<ThemeCatalogSnapshot>
+  deleteSlideTemplate: (templateId: string) => Promise<ThemeCatalogSnapshot>
   getMediaCatalog: () => Promise<MediaCatalogSnapshot>
   importMediaAssets: (collectionId?: string | null) => Promise<ImportMediaResult>
   updateMediaAsset: (assetId: string, patch: MediaAssetPatch) => Promise<MediaCatalogResult>

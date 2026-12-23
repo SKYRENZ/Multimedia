@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
-import type { Song, SongSectionType } from '@shared/types'
+import type { LyricsSplitOptions, SectionSplitMode, Song, SongSectionType } from '@shared/types'
 import { useSongStore } from '../store/songStore'
-import { isSectionLyricsLong } from '../utils/songSlides'
+import { useSlideStore } from '../store/slideStore'
+import { DEFAULT_LYRICS_SPLIT_OPTIONS, isSectionLyricsLong } from '../utils/songSlides'
 import { StyleEditorModal } from './StyleEditorModal'
 
 const SECTION_TYPES: { value: SongSectionType; label: string }[] = [
@@ -44,14 +45,20 @@ function HighlightText({ text, query }: HighlightTextProps): React.JSX.Element {
 
 interface SongLibraryViewProps {
   hasGeneratedSlidesForSong: (songId: string) => boolean
-  onAddToPresentation: (song: Song) => void
+  onAddToPresentation: (song: Song, splitOptions?: LyricsSplitOptions) => void
   onRefreshSongSlides: (song: Song) => number
+  onRegenerateSongSlides?: (
+    song: Song,
+    splitOptions: LyricsSplitOptions,
+    sectionId?: string
+  ) => number
 }
 
 export function SongLibraryView({
   hasGeneratedSlidesForSong,
   onAddToPresentation,
-  onRefreshSongSlides
+  onRefreshSongSlides,
+  onRegenerateSongSlides
 }: SongLibraryViewProps): React.JSX.Element {
   const songs = useSongStore((s) => s.songs)
   const selectedSongId = useSongStore((s) => s.selectedSongId)
@@ -86,8 +93,14 @@ export function SongLibraryView({
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [pendingDeleteSongId, setPendingDeleteSongId] = useState<string | null>(null)
   const [styleModalOpen, setStyleModalOpen] = useState(false)
+  const [splitOptionsOpen, setSplitOptionsOpen] = useState(false)
+  const [splitOptions, setSplitOptions] = useState<LyricsSplitOptions>(DEFAULT_LYRICS_SPLIT_OPTIONS)
+  const [pendingRegenerateScope, setPendingRegenerateScope] = useState<'all' | 'section' | null>(
+    null
+  )
   const [showDiagnostics, setShowDiagnostics] = useState(false)
   const [copiedReport, setCopiedReport] = useState(false)
+  const slides = useSlideStore((s) => s.slides)
 
   const filteredSongs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -398,7 +411,18 @@ export function SongLibraryView({
                   )}
                   <button
                     type="button"
-                    onClick={() => onAddToPresentation(selectedSong)}
+                    onClick={() => setSplitOptionsOpen((v) => !v)}
+                    className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-medium ${
+                      splitOptionsOpen
+                        ? 'border-sky-500/50 bg-sky-500/15 text-sky-300'
+                        : 'border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700'
+                    }`}
+                  >
+                    Smart Split
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onAddToPresentation(selectedSong, splitOptions)}
                     disabled={selectedSong.sections.length === 0}
                     className="cursor-pointer rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
                   >
@@ -406,6 +430,193 @@ export function SongLibraryView({
                   </button>
                 </div>
               </div>
+
+              {splitOptionsOpen && (
+                <div className="mt-3 space-y-2.5 rounded-md border border-zinc-800 bg-zinc-950/70 p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex cursor-pointer items-center gap-2 font-medium text-zinc-200">
+                      <input
+                        type="checkbox"
+                        checked={splitOptions.enabled}
+                        onChange={(e) =>
+                          setSplitOptions((prev) => ({ ...prev, enabled: e.target.checked }))
+                        }
+                        className="accent-sky-500"
+                      />
+                      Auto-Split Long Lyrics into Readable Slides
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2 text-zinc-300">
+                      <input
+                        type="checkbox"
+                        checked={splitOptions.preserveSectionBoundaries}
+                        onChange={(e) =>
+                          setSplitOptions((prev) => ({
+                            ...prev,
+                            preserveSectionBoundaries: e.target.checked
+                          }))
+                        }
+                        className="accent-sky-500"
+                      />
+                      Preserve Section Boundaries
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <label className="block text-[11px] text-zinc-400">
+                      Max Lines / Slide
+                      <input
+                        type="number"
+                        min={1}
+                        max={12}
+                        value={splitOptions.maxLinesPerSlide}
+                        onChange={(e) => {
+                          const v = Number(e.target.value)
+                          if (!Number.isNaN(v)) {
+                            setSplitOptions((prev) => ({
+                              ...prev,
+                              maxLinesPerSlide: Math.min(12, Math.max(1, Math.round(v)))
+                            }))
+                          }
+                        }}
+                        className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                      />
+                    </label>
+                    <label className="block text-[11px] text-zinc-400">
+                      Max Chars / Slide
+                      <input
+                        type="number"
+                        min={40}
+                        max={500}
+                        step={10}
+                        value={splitOptions.maxCharsPerSlide}
+                        onChange={(e) => {
+                          const v = Number(e.target.value)
+                          if (!Number.isNaN(v)) {
+                            setSplitOptions((prev) => ({
+                              ...prev,
+                              maxCharsPerSlide: Math.min(500, Math.max(40, Math.round(v)))
+                            }))
+                          }
+                        }}
+                        className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                      />
+                    </label>
+                    <label className="block text-[11px] text-zinc-400">
+                      Section Handling
+                      <select
+                        value={splitOptions.sectionMode}
+                        onChange={(e) =>
+                          setSplitOptions((prev) => ({
+                            ...prev,
+                            sectionMode: e.target.value as SectionSplitMode
+                          }))
+                        }
+                        className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                      >
+                        <option value="new-slide">Start each section on a new slide</option>
+                        <option value="continue-if-fits">Continue on previous slide if fits</option>
+                        <option value="keep-whole">Keep entire section together</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  {hasExistingSlides && onRegenerateSongSlides && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 pt-2">
+                      <span className="text-[11px] text-zinc-400">
+                        Regenerate slides in current presentation:
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {selectedSectionId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const hasEdits = slides.some(
+                                (s) =>
+                                  s.type === 'text' &&
+                                  s.source?.songId === selectedSong.id &&
+                                  s.source?.sectionId === selectedSectionId &&
+                                  (s.hasCustomStyleOverride ||
+                                    (s.elements && s.elements.length > 0))
+                              )
+                              if (hasEdits) {
+                                setPendingRegenerateScope('section')
+                              } else {
+                                const count = onRegenerateSongSlides(
+                                  selectedSong,
+                                  splitOptions,
+                                  selectedSectionId
+                                )
+                                setStatusMessage(
+                                  `Regenerated ${count} slide(s) for selected section.`
+                                )
+                              }
+                            }}
+                            className="cursor-pointer rounded border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700"
+                          >
+                            Regenerate Selected Section
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const hasEdits = slides.some(
+                              (s) =>
+                                s.type === 'text' &&
+                                s.source?.songId === selectedSong.id &&
+                                (s.hasCustomStyleOverride || (s.elements && s.elements.length > 0))
+                            )
+                            if (hasEdits) {
+                              setPendingRegenerateScope('all')
+                            } else {
+                              const count = onRegenerateSongSlides(selectedSong, splitOptions)
+                              setStatusMessage(
+                                `Regenerated ${count} slide(s) for "${selectedSong.title}".`
+                              )
+                            }
+                          }}
+                          className="cursor-pointer rounded border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] text-sky-300 hover:bg-sky-500/25"
+                        >
+                          Regenerate All Song Slides
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {pendingRegenerateScope && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] text-amber-200">
+                      <span>
+                        Some slides for this song have manual style or element edits. Regenerating
+                        will replace them.
+                      </span>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const scope = pendingRegenerateScope
+                            setPendingRegenerateScope(null)
+                            const count = onRegenerateSongSlides!(
+                              selectedSong,
+                              splitOptions,
+                              scope === 'section' ? (selectedSectionId ?? undefined) : undefined
+                            )
+                            setStatusMessage(`Regenerated ${count} slide(s).`)
+                          }}
+                          className="cursor-pointer rounded bg-amber-600 px-2 py-0.5 font-medium text-white hover:bg-amber-500"
+                        >
+                          Confirm Regenerate
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingRegenerateScope(null)}
+                          className="cursor-pointer rounded border border-zinc-700 px-2 py-0.5 text-zinc-200"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
                 <div>

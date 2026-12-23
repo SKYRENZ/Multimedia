@@ -33,12 +33,15 @@ export function StyleEditorModal({
   onClose
 }: StyleEditorModalProps): React.JSX.Element | null {
   const presets = useThemeStore((s) => s.presets)
+  const templates = useThemeStore((s) => s.templates)
   const defaultStyle = useThemeStore((s) => s.defaultStyle)
   const savePreset = useThemeStore((s) => s.savePreset)
   const renamePreset = useThemeStore((s) => s.renamePreset)
   const deletePreset = useThemeStore((s) => s.deletePreset)
   const setDefaultPreset = useThemeStore((s) => s.setDefaultPreset)
   const setDefaultStyle = useThemeStore((s) => s.setDefaultStyle)
+  const saveTemplate = useThemeStore((s) => s.saveTemplate)
+  const deleteTemplate = useThemeStore((s) => s.deleteTemplate)
 
   const slides = useSlideStore((s) => s.slides)
   const presentationStyle = useSlideStore((s) => s.presentationStyle)
@@ -62,11 +65,14 @@ export function StyleEditorModal({
     }
   })
 
-  const [activeTab, setActiveTab] = useState<'typography' | 'background' | 'layout' | 'presets'>(
-    'typography'
-  )
+  const [activeTab, setActiveTab] = useState<
+    'typography' | 'background' | 'layout' | 'presets' | 'templates'
+  >('typography')
   const [overwriteOverrides, setOverwriteOverrides] = useState(false)
   const [newPresetName, setNewPresetName] = useState('')
+  const [newTemplateName, setNewTemplateName] = useState('')
+  const [newTemplateCategory, setNewTemplateCategory] = useState<'lyrics' | 'scripture'>('lyrics')
+  const [newTemplateDesc, setNewTemplateDesc] = useState('')
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [isOverflowing, setIsOverflowing] = useState(false)
@@ -326,15 +332,16 @@ export function StyleEditorModal({
             </div>
           </div>
 
-          {/* RIGHT: Tabs (Typography / Background / Layout / Presets) */}
+          {/* RIGHT: Tabs (Typography / Background / Layout / Presets / Templates) */}
           <div className="flex min-h-0 flex-col overflow-hidden">
-            <div className="grid grid-cols-4 border-b border-zinc-800 bg-zinc-950/60 text-xs">
+            <div className="grid grid-cols-5 border-b border-zinc-800 bg-zinc-950/60 text-xs">
               {(
                 [
                   { id: 'typography', label: 'Typography' },
                   { id: 'background', label: 'Background' },
                   { id: 'layout', label: 'Layout' },
-                  { id: 'presets', label: `Presets (${presets.length})` }
+                  { id: 'presets', label: `Presets (${presets.length})` },
+                  { id: 'templates', label: `Templates (${templates.length})` }
                 ] as { id: typeof activeTab; label: string }[]
               ).map((tab) => (
                 <button
@@ -683,6 +690,126 @@ export function StyleEditorModal({
                           >
                             ×
                           </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'templates' && (
+                <div className="space-y-3">
+                  <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-3">
+                    <p className="mb-2 text-[11px] font-medium text-zinc-300">
+                      Save Current Layout as Reusable Template
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="text"
+                        value={newTemplateName}
+                        onChange={(e) => setNewTemplateName(e.target.value)}
+                        placeholder="Template name..."
+                        className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-sky-500"
+                      />
+                      <select
+                        value={newTemplateCategory}
+                        onChange={(e) =>
+                          setNewTemplateCategory(e.target.value as 'lyrics' | 'scripture')
+                        }
+                        className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-sky-500"
+                      >
+                        <option value="lyrics">Lyrics</option>
+                        <option value="scripture">Scripture</option>
+                      </select>
+                    </div>
+                    <div className="mt-2 flex gap-2">
+                      <input
+                        type="text"
+                        value={newTemplateDesc}
+                        onChange={(e) => setNewTemplateDesc(e.target.value)}
+                        placeholder="Optional description..."
+                        className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-sky-500"
+                      />
+                      <button
+                        type="button"
+                        disabled={!newTemplateName.trim()}
+                        onClick={() => {
+                          if (!newTemplateName.trim()) return
+                          void saveTemplate({
+                            name: newTemplateName.trim(),
+                            category: newTemplateCategory,
+                            description: newTemplateDesc.trim() || undefined,
+                            style: {
+                              ...draftStyle,
+                              background: {
+                                ...draftStyle.background,
+                                overlay: { ...draftStyle.background.overlay }
+                              }
+                            }
+                          })
+                          setNewTemplateName('')
+                          setNewTemplateDesc('')
+                        }}
+                        className="cursor-pointer rounded bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        Save Template
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {templates.map((tpl) => (
+                      <div
+                        key={tpl.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950/60 px-3 py-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-xs font-medium text-zinc-100">
+                              {tpl.name}
+                            </span>
+                            <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-zinc-300">
+                              {tpl.category}
+                            </span>
+                            {tpl.isBuiltIn && (
+                              <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
+                                Built-in
+                              </span>
+                            )}
+                          </div>
+                          <p className="truncate text-[10px] text-zinc-400">
+                            {tpl.description ? `${tpl.description} · ` : ''}
+                            {tpl.style.fontFamily}, {tpl.style.fontSize}px,{' '}
+                            {tpl.style.horizontalAlign}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDraftStyle({
+                                ...tpl.style,
+                                background: {
+                                  ...tpl.style.background,
+                                  overlay: { ...tpl.style.background.overlay }
+                                }
+                              })
+                            }
+                            className="cursor-pointer rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700"
+                          >
+                            Preview
+                          </button>
+                          {!tpl.isBuiltIn && (
+                            <button
+                              type="button"
+                              onClick={() => void deleteTemplate(tpl.id)}
+                              title="Delete custom template"
+                              className="cursor-pointer rounded px-1.5 py-1 text-xs text-rose-400 hover:bg-rose-500/15"
+                            >
+                              ×
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}

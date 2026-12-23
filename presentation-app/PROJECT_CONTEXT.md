@@ -33,11 +33,11 @@
 - **Phase 9: Advanced Visual Slide Editor (Complete)**: Multi-element canvas (`Text`, `Image`, `Shape`) in `1920×1080` logical coordinates with inline text editing, drag/resize/rotation, snap & alignment guides, zoom, collapsible Layers panel, lock/hide/duplicate, multi-select, copy/paste, bounded 40-step undo/redo, context-aware `SlidePropertiesPanel`, `.selahdeck` element/asset preservation, and `rc1-element-schema` diagnostics.
 - **Cross-Platform Compatibility & Pre-Release Validation**: Added `npm run preflight`, `deps:validate`, `deps:repair`, `hooks:install` (`.git/hooks/pre-commit` & `pre-push` delegating to cross-platform `scripts/hook-runner.mjs` using `npm.cmd` on Windows), `.github/workflows/compatibility-check.yml` (`Windows Compatibility` & `macOS Compatibility`), and dev-only **Development Compatibility** controls in **Settings > System Diagnostics**.
 - **UI/UX Refinement**: Streamlined `TopToolbar` with **Utilities** menu and `Editor` / `Live Mode` toggle, moved `Layers` into `SlidePropertiesPanel` (`Properties` | `Layers` tabs), added collapsible/resizable sidebars with persisted `WorkspacePreferences`, simplified `CanvasToolbar` (`+ Add`, `Undo`, `Redo`), added `LiveOperatorView`, and organized `Settings` into 7 categories with **Reset Workspace Layout**.
+- **Phase 10: Advanced Text & Lyrics (Complete)**: Added Smart Lyrics Splitting (`maxLinesPerSlide`, `maxCharsPerSlide`, section boundary & continuation modes, and guarded slide regeneration in `SongLibraryView`), Canvas-measured text overflow detection with **Auto Fit Font** / **Expand Text Box** / **Split Across Slides** and toggleable 16:9 + 4:3 safe-margin guides, and 5 built-in + custom reusable Lyrics & Scripture templates (`Center Worship`, `Lower Third`, `Minimal`, `Scripture`, `Youth`) integrated with `StyleEditorModal` and `BibleView`.
 
 ## Pending Functionality (Future Phases)
 
-- Multiple text boxes / freeform canvas editing
-- Audio playback / mixing
+- Audio playback / mixing (Phase 11)
 - Cloud sync and authentication
 
 ## Known Limitations

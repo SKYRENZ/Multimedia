@@ -8,6 +8,7 @@ import type {
 } from '@shared/types'
 import { MIN_ELEMENT_SIZE } from '../store/slideStore'
 import { ColorControl } from './ColorControl'
+import { computeAutoFitFontSize, measureTextElementOverflow } from '../utils/textMeasure'
 
 const FONT_FAMILIES: FontFamily[] = ['Arial', 'Georgia', 'Times New Roman', 'Verdana', 'Tahoma']
 
@@ -82,6 +83,7 @@ export function ElementPropertiesSection({
 
   const el = elements[0]
   const disabled = el.locked
+  const textOverflow = el.type === 'text' ? measureTextElementOverflow(el) : null
 
   return (
     <div className="space-y-3.5 p-3.5 text-xs">
@@ -121,6 +123,60 @@ export function ElementPropertiesSection({
       {/* Element-Type Specific Properties */}
       {el.type === 'text' && (
         <div className="space-y-3 border-b border-zinc-800 pb-3">
+          {textOverflow?.isOverflowing && (
+            <div
+              role="alert"
+              className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-200"
+            >
+              <div>
+                <strong>Text Overflow Detected:</strong>{' '}
+                {[
+                  textOverflow.horizontalOverflow ? 'Horizontal (word wider than box)' : null,
+                  textOverflow.verticalOverflow
+                    ? `Vertical (${Math.round(textOverflow.contentHeight)}px > ${Math.round(el.height - 24)}px)`
+                    : null
+                ]
+                  .filter(Boolean)
+                  .join(' & ')}
+                .
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => {
+                    const fitted = computeAutoFitFontSize({
+                      text: el.text,
+                      fontFamily: el.fontFamily,
+                      startFontSize: el.fontSize,
+                      minFontSize: 20,
+                      fontWeight: el.fontWeight,
+                      lineHeight: el.lineHeight ?? 1.25,
+                      boxWidth: Math.max(1, el.width - 32),
+                      boxHeight: Math.max(1, el.height - 24)
+                    })
+                    onUpdateElement(el.id, { fontSize: fitted, hasCustomStyleOverride: true }, true)
+                  }}
+                  className="cursor-pointer rounded bg-amber-600 px-2 py-1 font-medium text-white hover:bg-amber-500 disabled:opacity-40"
+                >
+                  Auto Fit Font
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => {
+                    const neededH = Math.min(920, Math.ceil(textOverflow.contentHeight + 36))
+                    const nextH = Math.max(el.height, neededH)
+                    const nextY = Math.min(el.y, Math.max(80, 1000 - nextH))
+                    onUpdateElement(el.id, { height: nextH, y: nextY }, true)
+                  }}
+                  className="cursor-pointer rounded border border-amber-500/40 bg-zinc-900 px-2 py-1 text-amber-200 hover:bg-zinc-800 disabled:opacity-40"
+                >
+                  Expand Text Box
+                </button>
+              </div>
+            </div>
+          )}
           <div className="space-y-1">
             <label className="block text-[11px] font-medium text-zinc-400">Text Content</label>
             <textarea

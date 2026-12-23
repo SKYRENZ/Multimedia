@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { SlideStyle, StylePreset } from '@shared/types'
+import type { SlideStyle, SlideTemplate, StylePreset } from '@shared/types'
 
 export function createDefaultSlideStyle(): SlideStyle {
   return {
@@ -31,6 +31,7 @@ export function createDefaultSlideStyle(): SlideStyle {
 
 interface ThemeStoreState {
   presets: StylePreset[]
+  templates: SlideTemplate[]
   defaultStyle: SlideStyle
   loaded: boolean
   loadThemes: () => Promise<void>
@@ -39,10 +40,20 @@ interface ThemeStoreState {
   deletePreset: (presetId: string) => Promise<void>
   setDefaultPreset: (presetId: string) => Promise<void>
   setDefaultStyle: (style: SlideStyle) => Promise<void>
+  saveTemplate: (params: {
+    name: string
+    category: 'lyrics' | 'scripture'
+    description?: string
+    style: SlideStyle
+    showReference?: boolean
+    showTranslation?: boolean
+  }) => Promise<void>
+  deleteTemplate: (templateId: string) => Promise<void>
 }
 
 export const useThemeStore = create<ThemeStoreState>((set) => ({
   presets: [],
+  templates: [],
   defaultStyle: createDefaultSlideStyle(),
   loaded: false,
 
@@ -51,6 +62,7 @@ export const useThemeStore = create<ThemeStoreState>((set) => ({
       const catalog = await window.api.getThemeCatalog()
       set({
         presets: catalog.presets,
+        templates: catalog.templates ?? [],
         defaultStyle: catalog.defaultStyle,
         loaded: true
       })
@@ -81,6 +93,28 @@ export const useThemeStore = create<ThemeStoreState>((set) => ({
 
   setDefaultStyle: async (style: SlideStyle) => {
     const catalog = await window.api.setDefaultSlideStyle(style)
-    set({ presets: catalog.presets, defaultStyle: catalog.defaultStyle })
+    set({
+      presets: catalog.presets,
+      templates: catalog.templates ?? [],
+      defaultStyle: catalog.defaultStyle
+    })
+  },
+
+  saveTemplate: async (params) => {
+    const catalog = await window.api.saveSlideTemplate(params)
+    set({
+      presets: catalog.presets,
+      templates: catalog.templates ?? [],
+      defaultStyle: catalog.defaultStyle
+    })
+  },
+
+  deleteTemplate: async (templateId: string) => {
+    const catalog = await window.api.deleteSlideTemplate(templateId)
+    set({
+      presets: catalog.presets,
+      templates: catalog.templates ?? [],
+      defaultStyle: catalog.defaultStyle
+    })
   }
 }))

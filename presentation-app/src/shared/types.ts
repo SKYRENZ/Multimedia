@@ -107,6 +107,31 @@ export interface BlankSlide {
 export interface SongSlideSource {
   songId: string
   sectionId: string
+  partIndex?: number
+  totalParts?: number
+}
+
+export type SectionSplitMode = 'new-slide' | 'continue-if-fits' | 'keep-whole'
+
+export interface LyricsSplitOptions {
+  enabled: boolean
+  maxLinesPerSlide: number
+  maxCharsPerSlide: number
+  sectionMode: SectionSplitMode
+  preserveSectionBoundaries: boolean
+}
+
+export interface SlideTemplate {
+  id: string
+  name: string
+  category: 'lyrics' | 'scripture'
+  description: string
+  isBuiltIn: boolean
+  style: SlideStyle
+  showReference?: boolean
+  showTranslation?: boolean
+  createdAt: number
+  updatedAt: number
 }
 
 export interface TextSlide {
@@ -243,6 +268,7 @@ export interface StylePreset {
 export interface ThemeCatalogSnapshot {
   presets: StylePreset[]
   defaultStyle: SlideStyle
+  templates?: SlideTemplate[]
 }
 
 export interface Song {

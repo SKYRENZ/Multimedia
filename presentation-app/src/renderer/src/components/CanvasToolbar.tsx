@@ -8,6 +8,7 @@ interface CanvasToolbarProps {
   canUndo: boolean
   canRedo: boolean
   snapEnabled: boolean
+  showSafeGuides?: boolean
   zoom: CanvasZoomMode
   imageAssets: MediaAsset[]
   onAddText: () => void
@@ -18,6 +19,7 @@ interface CanvasToolbarProps {
   onUndo: () => void
   onRedo: () => void
   onToggleSnap: () => void
+  onToggleSafeGuides?: () => void
   onChangeZoom: (zoom: CanvasZoomMode) => void
 }
 
@@ -27,6 +29,7 @@ export function CanvasToolbar({
   canUndo,
   canRedo,
   snapEnabled,
+  showSafeGuides = true,
   zoom,
   imageAssets,
   onAddText,
@@ -37,6 +40,7 @@ export function CanvasToolbar({
   onUndo,
   onRedo,
   onToggleSnap,
+  onToggleSafeGuides,
   onChangeZoom
 }: CanvasToolbarProps): React.JSX.Element {
   const [addMenuOpen, setAddMenuOpen] = useState(false)
@@ -230,6 +234,21 @@ export function CanvasToolbar({
         >
           Snap {snapEnabled ? 'On' : 'Off'}
         </button>
+
+        {onToggleSafeGuides && (
+          <button
+            type="button"
+            onClick={onToggleSafeGuides}
+            title="Toggle Safe-Area Margin Guides"
+            className={`cursor-pointer rounded border px-2 py-1 text-[11px] font-medium ${
+              showSafeGuides
+                ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
+                : 'border-zinc-700 bg-zinc-900 text-zinc-400'
+            }`}
+          >
+            Guides {showSafeGuides ? 'On' : 'Off'}
+          </button>
+        )}
 
         <div className="flex items-center rounded border border-zinc-800 bg-zinc-950">
           <button

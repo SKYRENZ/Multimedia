@@ -33,6 +33,7 @@ export function SlideWorkspace({
   onZoomPersisted
 }: SlideWorkspaceProps): React.JSX.Element {
   const [fitScale, setFitScale] = useState(0.5)
+  const [showSafeGuides, setShowSafeGuides] = useState(true)
 
   const selectedElementIds = useSlideStore((s) => s.selectedElementIds)
   const editingElementId = useSlideStore((s) => s.editingElementId)
@@ -208,6 +209,7 @@ export function SlideWorkspace({
         canUndo={historyPast.length > 0}
         canRedo={historyFuture.length > 0}
         snapEnabled={snapEnabled}
+        showSafeGuides={showSafeGuides}
         zoom={canvasZoom}
         imageAssets={imageAssets}
         onAddText={() => {
@@ -238,6 +240,7 @@ export function SlideWorkspace({
           redo()
         }}
         onToggleSnap={() => setSnapEnabled(!snapEnabled)}
+        onToggleSafeGuides={() => setShowSafeGuides((v) => !v)}
         onChangeZoom={(z) => {
           setCanvasZoom(z)
           onZoomPersisted?.(z)
@@ -311,6 +314,7 @@ export function SlideWorkspace({
                   selectedElementIds={selectedElementIds}
                   editingElementId={editingElementId}
                   snapEnabled={snapEnabled}
+                  showSafeGuides={showSafeGuides}
                   onSelectElements={selectElements}
                   onClearSelection={clearElementSelection}
                   onSetEditingElementId={setEditingElementId}
