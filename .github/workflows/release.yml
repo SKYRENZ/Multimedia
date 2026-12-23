@@ -58,7 +58,7 @@ jobs:
           npm run typecheck
           npm run lint
 
-      - name: Clean stale Windows release directory
+      - name: Clean and prepare Windows release output directory
         shell: pwsh
         run: |
           if (Test-Path "release") {
@@ -73,6 +73,14 @@ jobs:
               }
             }
           }
+          New-Item -ItemType Directory -Force -Path "release\windows" | Out-Null
+          $probe = "release\windows\.write-test"
+          Set-Content -LiteralPath $probe -Value "ok" -NoNewline
+          if (-not (Test-Path $probe)) {
+            throw "Failed to verify write permission in release\windows."
+          }
+          Remove-Item -LiteralPath $probe -Force
+          Write-Host "Prepared writable output directory: release\windows"
 
       - name: Build Windows NSIS & Portable installers
         env:
@@ -85,11 +93,15 @@ jobs:
             export CSC_LINK="$SIGNING_CERT_LINK"
             export CSC_KEY_PASSWORD="$SIGNING_CERT_PASSWORD"
           fi
+          npm run build
+          test -f "out/main/index.js"
+          test -f "out/preload/index.js"
+          test -f "out/renderer/index.html"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            npm run build && npx electron-builder --win nsis portable --publish always
+            npx electron-builder --win nsis portable --publish always
           else
             unset GH_TOKEN
-            npm run build && npx electron-builder --win nsis portable --publish never
+            npx electron-builder --win nsis portable --publish never
           fi
         shell: bash
 
@@ -101,7 +113,7 @@ jobs:
           path: |
             presentation-app/release/windows/*.exe
             presentation-app/release/windows/*.blockmap
-            presentation-app/release/windows/*.yml
+            presentation-app/release/*.yml
 
   build-macos:
     name: macOS (${{ matrix.arch }} DMG + ZIP)

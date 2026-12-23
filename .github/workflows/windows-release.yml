@@ -91,7 +91,7 @@ jobs:
           npx prettier --check .
           npm run build
 
-      - name: Clean stale Windows release directory
+      - name: Clean and prepare Windows release output directory
         shell: pwsh
         run: |
           if (Test-Path "release") {
@@ -106,6 +106,14 @@ jobs:
               }
             }
           }
+          New-Item -ItemType Directory -Force -Path "release\windows" | Out-Null
+          $probe = "release\windows\.write-test"
+          Set-Content -LiteralPath $probe -Value "ok" -NoNewline
+          if (-not (Test-Path $probe)) {
+            throw "Failed to verify write permission in release\windows."
+          }
+          Remove-Item -LiteralPath $probe -Force
+          Write-Host "Prepared writable output directory: release\windows"
 
       - name: Package Windows NSIS & Portable (non-publishing)
         env:
@@ -113,6 +121,11 @@ jobs:
           SIGNING_CERT_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         shell: pwsh
         run: |
+          foreach ($buildFile in @("out\main\index.js", "out\preload\index.js", "out\renderer\index.html")) {
+            if (-not (Test-Path $buildFile)) {
+              throw "Missing production build output: $buildFile"
+            }
+          }
           Remove-Item Env:CSC_LINK -ErrorAction SilentlyContinue
           Remove-Item Env:CSC_KEY_PASSWORD -ErrorAction SilentlyContinue
           Remove-Item Env:WIN_CSC_LINK -ErrorAction SilentlyContinue
@@ -135,7 +148,7 @@ jobs:
             "release\windows\SELAH-Setup-$v.exe",
             "release\windows\SELAH-Setup-$v.exe.blockmap",
             "release\windows\SELAH-Portable-$v.exe",
-            "release\windows\latest.yml",
+            "release\latest.yml",
             "release\win-unpacked\resources\converters\libreoffice\program\soffice.exe",
             "release\win-unpacked\resources\converters\poppler\Library\bin\pdftoppm.exe",
             "release\win-unpacked\resources\licenses\THIRD_PARTY_NOTICES.md"
@@ -156,7 +169,7 @@ jobs:
             presentation-app/release/windows/SELAH-Setup-*.exe
             presentation-app/release/windows/SELAH-Setup-*.exe.blockmap
             presentation-app/release/windows/SELAH-Portable-*.exe
-            presentation-app/release/windows/latest.yml
+            presentation-app/release/latest.yml
 
   release-windows:
     name: Publish Windows Draft Release (x64 NSIS + Portable)
@@ -239,7 +252,7 @@ jobs:
           npx prettier --check .
           npm run build
 
-      - name: Clean stale Windows release directory
+      - name: Clean and prepare Windows release output directory
         shell: pwsh
         run: |
           if (Test-Path "release") {
@@ -254,6 +267,14 @@ jobs:
               }
             }
           }
+          New-Item -ItemType Directory -Force -Path "release\windows" | Out-Null
+          $probe = "release\windows\.write-test"
+          Set-Content -LiteralPath $probe -Value "ok" -NoNewline
+          if (-not (Test-Path $probe)) {
+            throw "Failed to verify write permission in release\windows."
+          }
+          Remove-Item -LiteralPath $probe -Force
+          Write-Host "Prepared writable output directory: release\windows"
 
       - name: Build, Sign, and Publish Windows Draft Release
         env:
@@ -262,6 +283,11 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         shell: pwsh
         run: |
+          foreach ($buildFile in @("out\main\index.js", "out\preload\index.js", "out\renderer\index.html")) {
+            if (-not (Test-Path $buildFile)) {
+              throw "Missing production build output: $buildFile"
+            }
+          }
           npx electron-builder --win nsis portable --publish always
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -270,7 +296,7 @@ jobs:
             "release\windows\SELAH-Setup-$v.exe",
             "release\windows\SELAH-Setup-$v.exe.blockmap",
             "release\windows\SELAH-Portable-$v.exe",
-            "release\windows\latest.yml"
+            "release\latest.yml"
           )) {
             if (-not (Test-Path $path)) {
               throw "Missing published Windows artifact: $path"
