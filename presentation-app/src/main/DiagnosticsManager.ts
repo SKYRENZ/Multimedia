@@ -36,6 +36,7 @@ import { PresentationDeckTransferManager } from './PresentationDeckTransferManag
 import { PresentationLibraryManager } from './PresentationLibraryManager'
 import type { PresentationManager } from './PresentationManager'
 import type { UpdateManager } from './UpdateManager'
+import type { OptionalDependencyManager } from './OptionalDependencyManager'
 import { SettingsManager } from './SettingsManager'
 import { SongManager } from './SongManager'
 import { ThemeManager } from './ThemeManager'
@@ -373,6 +374,7 @@ export interface DiagnosticsDependencies {
   presentationManager: PresentationManager
   bibleManager: BibleManager
   updateManager?: UpdateManager
+  optionalDependencyManager?: OptionalDependencyManager
 }
 
 export class DiagnosticsManager {
@@ -1441,17 +1443,28 @@ export class DiagnosticsManager {
 
       case 'rc4-pptx-conversion': {
         const status = await this.deps.pptxImportManager.getConverterStatus()
+        const depSnap = this.deps.optionalDependencyManager?.getSnapshot()
+        const depDetails = depSnap
+          ? depSnap.dependencies
+              .map(
+                (d) =>
+                  `${d.id}=${d.status}(source=${d.source},ver=${d.installedVersion ?? 'n/a'}${d.lastError ? `,err=${d.lastError}` : ''})`
+              )
+              .join('; ')
+          : 'optional-dependency-manager=unavailable'
+
         if (!status.available) {
           return {
             status: 'WARNING',
-            actualBehavior: `${status.message} (hasPoppler=${status.hasPoppler}).`,
+            actualBehavior: `${status.message} (hasPoppler=${status.hasPoppler}; ${depDetails}).`,
             testMethod: 'Runtime verified',
-            suggestedResolution: 'Install LibreOffice or stage bundled converters before packaging.'
+            suggestedResolution:
+              'Open Settings > Storage > Optional Dependencies to install LibreOffice and Poppler into userData.'
           }
         }
         return {
           status: 'PASS',
-          actualBehavior: `${status.message} (source=${status.source}, hasPoppler=${status.hasPoppler}). Full sample PPTX rasterization requires importing a .pptx file.`,
+          actualBehavior: `${status.message} (source=${status.source}, hasPoppler=${status.hasPoppler}; ${depDetails}). Full sample PPTX rasterization requires importing a .pptx file.`,
           testMethod: 'Runtime verified'
         }
       }

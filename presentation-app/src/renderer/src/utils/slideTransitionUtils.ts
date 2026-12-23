@@ -6,61 +6,77 @@ export const DEFAULT_SLIDE_TRANSITION: SlideTransition = {
   direction: 'left'
 }
 
-export function getIncomingStartStyle(transition: SlideTransition): React.CSSProperties {
+export function getIncomingAnimationStyle(transition: SlideTransition): React.CSSProperties {
+  if (transition.effect === 'none' || transition.durationMs <= 0) {
+    return {}
+  }
+
+  const dur = `${transition.durationMs}ms`
   switch (transition.effect) {
     case 'fade':
-      return { opacity: 0, transform: 'none' }
+      return {
+        animation: `selah-in-fade ${dur} cubic-bezier(0.4, 0, 0.2, 1) both`,
+        willChange: 'opacity',
+        backfaceVisibility: 'hidden',
+        transform: 'translate3d(0, 0, 0)'
+      }
     case 'zoom':
-      return { opacity: 0, transform: 'scale(0.9)' }
-    case 'push': {
-      const tx =
-        transition.direction === 'left'
-          ? 'translate3d(100%, 0, 0)'
-          : transition.direction === 'right'
-            ? 'translate3d(-100%, 0, 0)'
-            : transition.direction === 'up'
-              ? 'translate3d(0, 100%, 0)'
-              : 'translate3d(0, -100%, 0)'
-      return { opacity: 1, transform: tx }
-    }
-    case 'wipe': {
-      const clip =
-        transition.direction === 'left'
-          ? 'inset(0 0 0 100%)'
-          : transition.direction === 'right'
-            ? 'inset(0 100% 0 0)'
-            : transition.direction === 'up'
-              ? 'inset(100% 0 0 0)'
-              : 'inset(0 0 100% 0)'
-      return { opacity: 1, clipPath: clip }
-    }
-    case 'none':
+      return {
+        animation: `selah-in-zoom ${dur} cubic-bezier(0.22, 1, 0.36, 1) both`,
+        willChange: 'opacity, transform',
+        backfaceVisibility: 'hidden'
+      }
+    case 'push':
+      return {
+        animation: `selah-in-push-${transition.direction} ${dur} cubic-bezier(0.22, 1, 0.36, 1) both`,
+        willChange: 'transform',
+        backfaceVisibility: 'hidden'
+      }
+    case 'wipe':
+      return {
+        animation: `selah-in-wipe-${transition.direction} ${dur} cubic-bezier(0.22, 1, 0.36, 1) both`,
+        willChange: 'clip-path',
+        backfaceVisibility: 'hidden',
+        transform: 'translate3d(0, 0, 0)'
+      }
     default:
-      return { opacity: 1, transform: 'none' }
+      return {}
   }
 }
 
-export function getOutgoingEndStyle(transition: SlideTransition): React.CSSProperties {
+export function getOutgoingAnimationStyle(transition: SlideTransition): React.CSSProperties {
+  if (transition.effect === 'none' || transition.durationMs <= 0) {
+    return {}
+  }
+
+  const dur = `${transition.durationMs}ms`
   switch (transition.effect) {
     case 'fade':
-      return { opacity: 0, transform: 'none' }
+      return {
+        animation: `selah-out-fade ${dur} cubic-bezier(0.4, 0, 0.2, 1) both`,
+        willChange: 'opacity',
+        backfaceVisibility: 'hidden',
+        transform: 'translate3d(0, 0, 0)'
+      }
     case 'zoom':
-      return { opacity: 0, transform: 'scale(1.08)' }
-    case 'push': {
-      const tx =
-        transition.direction === 'left'
-          ? 'translate3d(-100%, 0, 0)'
-          : transition.direction === 'right'
-            ? 'translate3d(100%, 0, 0)'
-            : transition.direction === 'up'
-              ? 'translate3d(0, -100%, 0)'
-              : 'translate3d(0, 100%, 0)'
-      return { opacity: 1, transform: tx }
-    }
+      return {
+        animation: `selah-out-zoom ${dur} cubic-bezier(0.22, 1, 0.36, 1) both`,
+        willChange: 'opacity, transform',
+        backfaceVisibility: 'hidden'
+      }
+    case 'push':
+      return {
+        animation: `selah-out-push-${transition.direction} ${dur} cubic-bezier(0.22, 1, 0.36, 1) both`,
+        willChange: 'transform',
+        backfaceVisibility: 'hidden'
+      }
     case 'wipe':
-    case 'none':
+      return {
+        backfaceVisibility: 'hidden',
+        transform: 'translate3d(0, 0, 0)'
+      }
     default:
-      return { opacity: 1, transform: 'none' }
+      return {}
   }
 }
 

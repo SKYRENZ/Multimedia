@@ -33,6 +33,9 @@ import type {
   ModuleWindowAction,
   ModuleWindowId,
   ModuleWindowsState,
+  OptionalDependenciesSnapshot,
+  OptionalDependencyActionResult,
+  OptionalDependencyId,
   OutputMode,
   PptxConverterStatus,
   PptxImportPreviewResult,
@@ -80,6 +83,11 @@ export const IPC_CHANNELS = {
   MODULE_WINDOW_STATE_CHANGED: 'module-window:state-changed',
   MODULE_WINDOW_ACTION: 'module-window:action',
   MODULE_WINDOW_ACTION_RECEIVED: 'module-window:action-received',
+  DEPS_GET_SNAPSHOT: 'deps:get-snapshot',
+  DEPS_INSTALL: 'deps:install',
+  DEPS_CANCEL: 'deps:cancel',
+  DEPS_VALIDATE: 'deps:validate',
+  DEPS_STATE_CHANGED: 'deps:state-changed',
   PPTX_PREVIEW_IMPORT: 'pptx:preview-import',
   PPTX_CONVERTER_STATUS: 'pptx:converter-status',
   PPTX_CANCEL_IMPORT: 'pptx:cancel-import',
@@ -276,6 +284,16 @@ export interface PresentationApi {
   onModuleWindowStateChanged: (callback: (state: ModuleWindowsState) => void) => () => void
   sendModuleWindowAction: (action: ModuleWindowAction) => Promise<void>
   onModuleWindowAction: (callback: (action: ModuleWindowAction) => void) => () => void
+  getOptionalDependenciesSnapshot: () => Promise<OptionalDependenciesSnapshot>
+  installOptionalDependency: (
+    id: OptionalDependencyId,
+    customUrl?: string | null
+  ) => Promise<OptionalDependencyActionResult>
+  cancelOptionalDependencyDownload: (id: OptionalDependencyId) => Promise<void>
+  validateOptionalDependencies: () => Promise<OptionalDependenciesSnapshot>
+  onOptionalDependenciesChanged: (
+    callback: (snapshot: OptionalDependenciesSnapshot) => void
+  ) => () => void
   getCompatibilitySnapshot?: () => Promise<DevCompatibilitySnapshot>
   runLocalPreflight?: () => Promise<DevCompatibilitySnapshot>
   validateDependencies?: () => Promise<DevCompatibilitySnapshot>

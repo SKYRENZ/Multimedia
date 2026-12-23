@@ -395,7 +395,7 @@ export interface PptxImportProgress {
 
 export interface PptxConverterStatus {
   available: boolean
-  source: 'bundled' | 'system' | 'none'
+  source: 'managed' | 'bundled' | 'system' | 'none'
   hasPoppler: boolean
   message: string
 }
@@ -592,6 +592,44 @@ export interface AppSettings {
   updates?: UpdatePreferences
   workspace?: WorkspacePreferences
   displayConfigs?: Record<string, DisplayCustomConfig>
+}
+
+export type OptionalDependencyId = 'libreoffice' | 'poppler'
+
+export type OptionalDependencyInstallSource = 'managed' | 'bundled' | 'system' | 'none'
+
+export type OptionalDependencyStatus =
+  'not-installed' | 'installed' | 'downloading' | 'installing' | 'failed'
+
+export interface OptionalDependencyState {
+  id: OptionalDependencyId
+  name: string
+  description: string
+  status: OptionalDependencyStatus
+  source: OptionalDependencyInstallSource
+  targetVersion: string
+  installedVersion: string | null
+  executablePath: string | null
+  downloadSizeBytes: number | null
+  downloadedBytes: number
+  progressPercent: number
+  lastValidatedAt: number | null
+  lastError: string | null
+  updateAvailable: boolean
+  supportedOnPlatform: boolean
+}
+
+export interface OptionalDependenciesSnapshot {
+  storageRoot: string
+  dependencies: OptionalDependencyState[]
+  isBusy: boolean
+}
+
+export interface OptionalDependencyActionResult {
+  ok: boolean
+  canceled?: boolean
+  error?: string
+  snapshot: OptionalDependenciesSnapshot
 }
 
 export interface StageDisplaySyncPayload {

@@ -151,7 +151,10 @@ function classifyAspectRatio(
  * Inspects and converts offline .pptx files into high-resolution static slide images
  * using local LibreOffice (when installed) and stores them under userData/presentations.
  */
+import type { OptionalDependencyManager } from './OptionalDependencyManager'
+
 export class PptxImportManager {
+  private dependencyManager: OptionalDependencyManager | null = null
   private baseDir = ''
   private assetsDir = ''
   private thumbsDir = ''
@@ -270,6 +273,10 @@ export class PptxImportManager {
     ])
   }
 
+  public setDependencyManager(manager: OptionalDependencyManager): void {
+    this.dependencyManager = manager
+  }
+
   public async getConverterStatus(): Promise<PptxConverterStatus> {
     const lo = await this.findLibreOffice()
     const poppler = await this.findPoppler()
@@ -279,7 +286,7 @@ export class PptxImportManager {
         source: 'none',
         hasPoppler: poppler !== null,
         message:
-          'Bundled PowerPoint converter was not found and no system LibreOffice installation was detected.'
+          'PowerPoint converter is not installed. Open Settings > Storage > Optional Dependencies to download LibreOffice and Poppler.'
       }
     }
     return {
@@ -287,9 +294,11 @@ export class PptxImportManager {
       source: lo.source,
       hasPoppler: poppler !== null,
       message:
-        lo.source === 'bundled'
-          ? 'Offline PowerPoint converter ready (Bundled LibreOffice).'
-          : 'Offline PowerPoint converter ready (System LibreOffice fallback).'
+        lo.source === 'managed'
+          ? 'Offline PowerPoint converter ready (User-managed LibreOffice).'
+          : lo.source === 'bundled'
+            ? 'Offline PowerPoint converter ready (Bundled LibreOffice).'
+            : 'Offline PowerPoint converter ready (System LibreOffice fallback).'
     }
   }
 
@@ -636,8 +645,17 @@ export class PptxImportManager {
 
   private async findLibreOffice(): Promise<{
     path: string | null
-    source: 'bundled' | 'system' | 'none'
+    source: 'managed' | 'bundled' | 'system' | 'none'
   }> {
+    if (this.dependencyManager) {
+      const resolved = await this.dependencyManager.resolveLibreOffice()
+      if (resolved.path) {
+        return {
+          path: resolved.path,
+          source: resolved.source === 'none' ? 'none' : resolved.source
+        }
+      }
+    }
     const converterRoots = this.getConvertersRoots()
     const bundledCandidates = converterRoots.flatMap((convertersRoot) =>
       process.platform === 'win32'
@@ -705,6 +723,10 @@ export class PptxImportManager {
   }
 
   private async findPoppler(): Promise<string | null> {
+    if (this.dependencyManager) {
+      const resolved = await this.dependencyManager.resolvePoppler()
+      if (resolved.path) return resolved.path
+    }
     const converterRoots = this.getConvertersRoots()
     const bundledCandidates = converterRoots.flatMap((convertersRoot) =>
       process.platform === 'win32'

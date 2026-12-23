@@ -1,19 +1,26 @@
 import { useEffect, useRef, useState } from 'react'
-import type { PresentationState, Slide } from '@shared/types'
+import type { PresentationState, Slide, SlideTransition } from '@shared/types'
 import { SlideRenderer } from './SlideRenderer'
 import {
   DEFAULT_SLIDE_TRANSITION as DEFAULT_TRANSITION,
-  getIncomingStartStyle,
-  getOutgoingEndStyle,
+  getIncomingAnimationStyle,
+  getOutgoingAnimationStyle,
   hasSameSlideBackground as hasSameBackground
 } from '../utils/slideTransitionUtils'
 
+interface ActiveTransitionState {
+  key: number
+  outgoingSlide: Slide | null
+  transition: SlideTransition
+  sameBackground: boolean
+}
+
 /**
  * Dedicated fullscreen presentation output view (?mode=presentation).
- * Executes GPU-accelerated dual-layer transitions (Fade, Push, Wipe, Zoom, None)
- * on live slide changes while respecting prefers-reduced-motion.
- * When consecutive slides share the exact same background, the background stays
- * steady and only the foreground content (lyrics/text/scripture) transitions.
+ * Executes GPU-composited, keyframe-driven dual-layer transitions (Fade, Push,
+ * Wipe, Zoom, None) on live slide changes while respecting prefers-reduced-motion.
+ * Keyed layers with `animation-fill-mode: both` guarantee incoming text starts
+ * at its initial frame on mount — eliminating 1-frame word pops/flashes.
  */
 export function PresentationOutput(): React.JSX.Element {
   const [state, setState] = useState<PresentationState>({
@@ -29,69 +36,75 @@ export function PresentationOutput(): React.JSX.Element {
     revision: 0
   })
 
-  const [outgoingSlide, setOutgoingSlide] = useState<Slide | null>(null)
-  const [isAnimating, setIsAnimating] = useState(false)
-  const [phase, setPhase] = useState<'start' | 'end'>('end')
+  const [anim, setAnim] = useState<ActiveTransitionState>({
+    key: 0,
+    outgoingSlide: null,
+    transition: DEFAULT_TRANSITION,
+    sameBackground: false
+  })
 
-  const displayedSlide =
-    state.outputMode === 'frozen' ? (state.frozenSlide ?? state.activeSlide) : state.activeSlide
-
-  const currentSlideRef = useRef<Slide | null>(null)
+  const revisionRef = useRef(-1)
+  const displayedSlideRef = useRef<Slide | null>(null)
+  const transitionKeyRef = useRef(0)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     let active = true
 
     const applyIfNewer = (nextState: PresentationState): void => {
-      if (!active) return
-      setState((prev) => {
-        if (nextState.revision < prev.revision) return prev
+      if (!active || nextState.revision < revisionRef.current) return
+      revisionRef.current = nextState.revision
 
-        const prevShown =
-          prev.outputMode === 'frozen' ? (prev.frozenSlide ?? prev.activeSlide) : prev.activeSlide
-        const nextShown =
-          nextState.outputMode === 'frozen'
-            ? (nextState.frozenSlide ?? nextState.activeSlide)
-            : nextState.activeSlide
+      const prevShown = displayedSlideRef.current
+      const nextShown =
+        nextState.outputMode === 'frozen'
+          ? (nextState.frozenSlide ?? nextState.activeSlide)
+          : nextState.activeSlide
 
-        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-        const transition = nextShown?.transition ?? DEFAULT_TRANSITION
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      const transition = nextShown?.transition ?? DEFAULT_TRANSITION
+      const slideChanged = prevShown?.id !== nextShown?.id
 
-        if (
-          prevShown &&
-          nextShown &&
-          prevShown.id !== nextShown.id &&
-          nextState.outputMode === 'normal' &&
-          !reducedMotion &&
-          transition.effect !== 'none'
-        ) {
-          if (timerRef.current) clearTimeout(timerRef.current)
-          setOutgoingSlide(prevShown)
-          setIsAnimating(true)
-          setPhase('start')
+      if (timerRef.current) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
 
-          requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-              if (active) setPhase('end')
-            })
-          })
+      if (
+        slideChanged &&
+        prevShown &&
+        nextShown &&
+        nextState.outputMode === 'normal' &&
+        !reducedMotion &&
+        transition.effect !== 'none' &&
+        transition.durationMs > 0
+      ) {
+        const nextKey = transitionKeyRef.current + 1
+        transitionKeyRef.current = nextKey
+        const sameBg = hasSameBackground(prevShown, nextShown)
 
-          timerRef.current = setTimeout(() => {
-            if (active) {
-              setIsAnimating(false)
-              setOutgoingSlide(null)
-            }
-          }, transition.durationMs + 30)
-        } else if (prevShown?.id !== nextShown?.id) {
-          if (timerRef.current) clearTimeout(timerRef.current)
-          setIsAnimating(false)
-          setOutgoingSlide(null)
-          setPhase('end')
-        }
+        setAnim({
+          key: nextKey,
+          outgoingSlide: prevShown,
+          transition,
+          sameBackground: sameBg
+        })
 
-        currentSlideRef.current = nextShown
-        return nextState
-      })
+        timerRef.current = setTimeout(() => {
+          if (active && transitionKeyRef.current === nextKey) {
+            setAnim((current) =>
+              current.key === nextKey ? { ...current, outgoingSlide: null } : current
+            )
+          }
+        }, transition.durationMs + 40)
+      } else if (slideChanged) {
+        setAnim((current) =>
+          current.outgoingSlide ? { ...current, outgoingSlide: null } : current
+        )
+      }
+
+      displayedSlideRef.current = nextShown
+      setState(nextState)
     }
 
     window.api.getPresentationState().then(applyIfNewer)
@@ -117,50 +130,38 @@ export function PresentationOutput(): React.JSX.Element {
     )
   }
 
-  const transition = displayedSlide?.transition ?? DEFAULT_TRANSITION
-  const cssTransition =
-    isAnimating && phase === 'end' && transition.effect !== 'none'
-      ? `opacity ${transition.durationMs}ms ease-in-out, transform ${transition.durationMs}ms ease-in-out, clip-path ${transition.durationMs}ms ease-in-out`
-      : 'none'
+  const displayedSlide =
+    state.outputMode === 'frozen' ? (state.frozenSlide ?? state.activeSlide) : state.activeSlide
 
-  const incomingStyle: React.CSSProperties =
-    isAnimating && phase === 'start'
-      ? getIncomingStartStyle(transition)
-      : { opacity: 1, transform: 'none', clipPath: 'inset(0 0 0 0)' }
-
-  const outgoingStyle: React.CSSProperties =
-    isAnimating && phase === 'end'
-      ? getOutgoingEndStyle(transition)
-      : { opacity: 1, transform: 'none' }
-
-  const sameBackground =
-    isAnimating && outgoingSlide !== null && hasSameBackground(outgoingSlide, displayedSlide)
+  const isAnimating = anim.outgoingSlide !== null
+  const incomingAnimStyle = isAnimating ? getIncomingAnimationStyle(anim.transition) : undefined
+  const outgoingAnimStyle = isAnimating ? getOutgoingAnimationStyle(anim.transition) : undefined
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-black">
-      {isAnimating && outgoingSlide && !sameBackground ? (
+      {isAnimating && anim.outgoingSlide && !anim.sameBackground ? (
         <>
           <div
+            key={`out-${anim.key}`}
+            className="selah-transition-layer"
             style={{
               position: 'absolute',
               inset: 0,
               zIndex: 1,
-              transition: cssTransition,
-              willChange: 'opacity, transform',
-              ...outgoingStyle
+              ...outgoingAnimStyle
             }}
           >
-            <SlideRenderer slide={outgoingSlide} mode="output" paused />
+            <SlideRenderer slide={anim.outgoingSlide} mode="output" paused />
           </div>
 
           <div
+            key={`in-${anim.key}`}
+            className="selah-transition-layer"
             style={{
               position: 'absolute',
               inset: 0,
               zIndex: 2,
-              transition: cssTransition,
-              willChange: 'opacity, transform, clip-path',
-              ...incomingStyle
+              ...incomingAnimStyle
             }}
           >
             <SlideRenderer
@@ -182,30 +183,30 @@ export function PresentationOutput(): React.JSX.Element {
             />
           </div>
 
-          {sameBackground && outgoingSlide && (
+          {isAnimating && anim.outgoingSlide && anim.sameBackground && (
             <div
+              key={`out-fg-${anim.key}`}
+              className="selah-transition-layer"
               style={{
                 position: 'absolute',
                 inset: 0,
                 zIndex: 1,
-                transition: cssTransition,
-                willChange: 'opacity, transform',
-                ...outgoingStyle
+                ...outgoingAnimStyle
               }}
             >
-              <SlideRenderer slide={outgoingSlide} mode="output" layers="foreground" />
+              <SlideRenderer slide={anim.outgoingSlide} mode="output" layers="foreground" />
             </div>
           )}
 
           {displayedSlide && (
             <div
+              key={isAnimating ? `in-fg-${anim.key}` : `fg-${displayedSlide.id}`}
+              className={isAnimating ? 'selah-transition-layer' : undefined}
               style={{
                 position: 'absolute',
                 inset: 0,
                 zIndex: 2,
-                transition: cssTransition,
-                willChange: 'opacity, transform, clip-path',
-                ...incomingStyle
+                ...incomingAnimStyle
               }}
             >
               <SlideRenderer slide={displayedSlide} mode="output" layers="foreground" />

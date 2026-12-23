@@ -17,6 +17,7 @@ import { DiagnosticsManager } from './DiagnosticsManager'
 import { UpdateManager } from './UpdateManager'
 import { CompatibilityManager } from './CompatibilityManager'
 import { ModuleWindowManager } from './ModuleWindowManager'
+import { OptionalDependencyManager } from './OptionalDependencyManager'
 import { debugManager } from './DebugManager'
 import { IPC_CHANNELS } from '../shared/ipc'
 import type {
@@ -25,6 +26,7 @@ import type {
   MediaAssetPatch,
   ModuleWindowAction,
   ModuleWindowId,
+  OptionalDependencyId,
   OutputMode,
   SavePresentationInput,
   Slide,
@@ -56,6 +58,8 @@ const deckTransferManager = new PresentationDeckTransferManager(
 const updateManager = new UpdateManager(settingsManager, presentationManager, () => mainWindow)
 const compatibilityManager = new CompatibilityManager()
 const moduleWindowManager = new ModuleWindowManager(() => mainWindow, settingsManager, icon)
+const optionalDependencyManager = new OptionalDependencyManager(() => mainWindow)
+pptxImportManager.setDependencyManager(optionalDependencyManager)
 const diagnosticsManager = new DiagnosticsManager({
   songManager,
   presentationLibraryManager,
@@ -66,7 +70,8 @@ const diagnosticsManager = new DiagnosticsManager({
   displayManager,
   presentationManager,
   bibleManager,
-  updateManager
+  updateManager,
+  optionalDependencyManager
 })
 
 function createWindow(): void {
@@ -431,6 +436,28 @@ function registerIpcHandlers(): void {
     moduleWindowManager.forwardAction(action)
   })
 
+  ipcMain.handle(IPC_CHANNELS.DEPS_GET_SNAPSHOT, async () => {
+    await optionalDependencyManager.initialize()
+    return optionalDependencyManager.getSnapshot()
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.DEPS_INSTALL,
+    async (_event, id: OptionalDependencyId, customUrl?: string | null) => {
+      await optionalDependencyManager.initialize()
+      return optionalDependencyManager.install(id, customUrl)
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.DEPS_CANCEL, (_event, id: OptionalDependencyId) => {
+    optionalDependencyManager.cancel(id)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.DEPS_VALIDATE, async () => {
+    await optionalDependencyManager.initialize()
+    return optionalDependencyManager.validateAll()
+  })
+
   ipcMain.handle(IPC_CHANNELS.SONGS_DIAGNOSTICS, () => {
     return songManager.getDiagnostics()
   })
@@ -605,6 +632,7 @@ app.whenReady().then(async () => {
 })
 
 app.on('will-quit', () => {
+  optionalDependencyManager.dispose()
   moduleWindowManager.closeAll()
   updateManager.dispose()
   diagnosticsManager.dispose()

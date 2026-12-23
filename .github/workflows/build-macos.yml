@@ -39,58 +39,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Restore macOS (${{ matrix.arch }}) converter cache
-        id: converter-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: presentation-app/resources/converters/mac
-          key: selah-converters-macos-${{ matrix.arch }}-lo25.8.7-poppler-brew-v1
-
-      - name: Verify or stage macOS LibreOffice & Poppler converters (${{ matrix.arch }})
+      - name: Verify required third-party license notice
         run: |
-          if [ "${{ steps.converter-cache.outputs.cache-hit }}" = "true" ]; then
-            echo "[Converter Cache] macOS ${{ matrix.arch }} cache restored."
-          else
-            echo "[Converter Cache] macOS ${{ matrix.arch }} cache miss. Checking local files or downloading converters."
-          fi
-          chmod +x scripts/stage-converters-mac.sh
-          ./scripts/stage-converters-mac.sh ${{ matrix.arch }}
-
-      - name: Save macOS (${{ matrix.arch }}) converter cache
-        if: steps.converter-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: presentation-app/resources/converters/mac
-          key: selah-converters-macos-${{ matrix.arch }}-lo25.8.7-poppler-brew-v1
-
-      - name: Verify macOS converter prerequisites
-        run: |
-          SOFFICE="resources/converters/mac/libreoffice/LibreOffice.app/Contents/MacOS/soffice"
-          PDFTOPPM="resources/converters/mac/poppler/bin/pdftoppm"
-          test -x "$SOFFICE"
-          test -x "$PDFTOPPM"
-
-          # Verify Mach-O executables (not Windows PE)
-          file "$SOFFICE" | grep -q "Mach-O"
-          file "$PDFTOPPM" | grep -q "Mach-O"
-
-          # Verify LibreOffice architecture matches target matrix architecture
-          EXPECTED_MACHO_ARCH="${{ matrix.arch == 'x64' && 'x86_64' || 'arm64' }}"
-          if ! lipo -archs "$SOFFICE" 2>/dev/null | grep -qw "$EXPECTED_MACHO_ARCH"; then
-            echo "Error: soffice architecture mismatch. Expected $EXPECTED_MACHO_ARCH, got: $(file "$SOFFICE")" >&2
-            exit 1
-          fi
-
-          # Ensure no Windows converter binaries or DLLs exist in macOS staging
-          # (Exclude LibreOffice's upstream Python distlib/setuptools .exe stubs inside LibreOfficePython.framework)
-          NON_FRAMEWORK_WIN="$(find resources/converters/mac \
-            -path '*/LibreOfficePython.framework/*' -prune -o \
-            \( -iname '*.exe' -o -iname '*.dll' \) -print)"
-          if [ -n "$NON_FRAMEWORK_WIN" ]; then
-            echo "Error: Windows binaries found in macOS converter directory:" >&2
-            echo "$NON_FRAMEWORK_WIN" >&2
-            exit 1
-          fi
+          test -f "resources/licenses/THIRD_PARTY_NOTICES.md"
+          echo "Optional converters (LibreOffice/Poppler) are no longer bundled in the default installer."
 
       - name: Run Typecheck, Lint, Prettier, and Production Build
         run: |
@@ -141,28 +93,13 @@ jobs:
             npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.identity=null -c.mac.notarize=false $PUBLISH_FLAG
           fi
 
-      - name: Verify packaged macOS artifacts and converters
+      - name: Verify packaged macOS artifacts
         run: |
           test -f "release/macos/SELAH-macOS-${{ matrix.arch }}.dmg"
           test -f "release/macos/SELAH-macOS-${{ matrix.arch }}.zip"
           APP_DIR="$(find release -maxdepth 3 -name 'SELAH.app' | head -n 1)"
           test -n "$APP_DIR"
-          SOFFICE_APP="$APP_DIR/Contents/Resources/converters/libreoffice/LibreOffice.app/Contents/MacOS/soffice"
-          PDFTOPPM_APP="$APP_DIR/Contents/Resources/converters/poppler/bin/pdftoppm"
-          test -x "$SOFFICE_APP"
-          test -x "$PDFTOPPM_APP"
           test -f "$APP_DIR/Contents/Resources/licenses/THIRD_PARTY_NOTICES.md"
-          file "$SOFFICE_APP" | grep -q "Mach-O"
-          file "$PDFTOPPM_APP" | grep -q "Mach-O"
-
-          NON_FRAMEWORK_WIN="$(find "$APP_DIR/Contents/Resources/converters" \
-            -path '*/LibreOfficePython.framework/*' -prune -o \
-            \( -iname '*.exe' -o -iname '*.dll' \) -print)"
-          if [ -n "$NON_FRAMEWORK_WIN" ]; then
-            echo "Error: Windows binaries were packaged into SELAH.app:" >&2
-            echo "$NON_FRAMEWORK_WIN" >&2
-            exit 1
-          fi
 
       - name: Upload macOS installers
         uses: actions/upload-artifact@v4

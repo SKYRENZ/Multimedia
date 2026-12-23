@@ -7,8 +7,8 @@ import { createDefaultBackground } from '../store/slideStore'
 import { generateBibleSlides } from '../utils/bibleSlides'
 import {
   DEFAULT_SLIDE_TRANSITION,
-  getIncomingStartStyle,
-  getOutgoingEndStyle,
+  getIncomingAnimationStyle,
+  getOutgoingAnimationStyle,
   hasSameSlideBackground
 } from '../utils/slideTransitionUtils'
 import { SlideRenderer } from './SlideRenderer'
@@ -155,70 +155,52 @@ export function LiveOperatorView({
   const isResizingRef = useRef(false)
 
   // Dynamic Phase 8 transition mirror on the Live Output monitor
-  const [outgoingSlide, setOutgoingSlide] = useState<Slide | null>(null)
-  const [isAnimating, setIsAnimating] = useState(false)
-  const [transitionPhase, setTransitionPhase] = useState<'start' | 'end'>('end')
-  const prevLiveSlideRef = useRef<Slide | null>(liveSlide)
+  // Pure state-based transition tracking with keyed CSS keyframes so incoming text
+  // starts at opacity 0 on its very first frame with zero 1-frame pop/flash.
+  const [animState, setAnimState] = useState<{
+    key: number
+    trackedSlide: Slide | null
+    outgoingSlide: Slide | null
+  }>({ key: 0, trackedSlide: liveSlide, outgoingSlide: null })
   const transitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const showFeedback = useCallback((msg: string) => {
-    setFeedbackMessage(msg)
-    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current)
-    feedbackTimerRef.current = setTimeout(() => {
-      setFeedbackMessage(null)
-    }, 2200)
-  }, [])
+  const liveTransition = liveSlide?.transition ?? DEFAULT_SLIDE_TRANSITION
+  const reducedMotion =
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-  useEffect(() => {
-    if (quickPanelOpen && quickTab === 'bible' && translations.length === 0) {
-      void initializeBible()
-    }
-  }, [quickPanelOpen, quickTab, translations.length, initializeBible])
-
-  useEffect(() => {
-    const prev = prevLiveSlideRef.current
+  if (animState.trackedSlide?.id !== liveSlide?.id) {
+    const prev = animState.trackedSlide
     const next = liveSlide
-    if (prev?.id === next?.id) {
-      prevLiveSlideRef.current = next
-      return
-    }
-
-    const reducedMotion =
-      typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const transition = next?.transition ?? DEFAULT_SLIDE_TRANSITION
-
-    if (
-      prev &&
-      next &&
+    const shouldAnimate =
+      prev !== null &&
+      next !== null &&
       outputMode === 'normal' &&
       isLive &&
       !reducedMotion &&
-      transition.effect !== 'none'
-    ) {
-      if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current)
-      setOutgoingSlide(prev)
-      setIsAnimating(true)
-      setTransitionPhase('start')
+      liveTransition.effect !== 'none' &&
+      liveTransition.durationMs > 0
 
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          setTransitionPhase('end')
-        })
-      })
+    setAnimState({
+      key: shouldAnimate ? animState.key + 1 : animState.key,
+      trackedSlide: next,
+      outgoingSlide: shouldAnimate ? prev : null
+    })
+  }
 
-      transitionTimerRef.current = setTimeout(() => {
-        setIsAnimating(false)
-        setOutgoingSlide(null)
-      }, transition.durationMs + 30)
-    } else {
-      if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current)
-      setIsAnimating(false)
-      setOutgoingSlide(null)
-      setTransitionPhase('end')
+  useEffect(() => {
+    if (!animState.outgoingSlide) return
+    const activeKey = animState.key
+    if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current)
+    transitionTimerRef.current = setTimeout(() => {
+      setAnimState((cur) => (cur.key === activeKey ? { ...cur, outgoingSlide: null } : cur))
+    }, liveTransition.durationMs + 40)
+    return () => {
+      if (transitionTimerRef.current) {
+        clearTimeout(transitionTimerRef.current)
+        transitionTimerRef.current = null
+      }
     }
-
-    prevLiveSlideRef.current = next
-  }, [liveSlide, isLive, outputMode])
+  }, [animState.key, animState.outgoingSlide, liveTransition.durationMs])
 
   useEffect(() => {
     return () => {
@@ -330,21 +312,29 @@ export function LiveOperatorView({
     return generated[0] ?? null
   }
 
-  const liveTransition = liveSlide?.transition ?? DEFAULT_SLIDE_TRANSITION
-  const cssTransition =
-    isAnimating && transitionPhase === 'end' && liveTransition.effect !== 'none'
-      ? `opacity ${liveTransition.durationMs}ms ease-in-out, transform ${liveTransition.durationMs}ms ease-in-out, clip-path ${liveTransition.durationMs}ms ease-in-out`
-      : 'none'
-  const incomingStyle: React.CSSProperties =
-    isAnimating && transitionPhase === 'start'
-      ? getIncomingStartStyle(liveTransition)
-      : { opacity: 1, transform: 'none', clipPath: 'inset(0 0 0 0)' }
-  const outgoingStyle: React.CSSProperties =
-    isAnimating && transitionPhase === 'end'
-      ? getOutgoingEndStyle(liveTransition)
-      : { opacity: 1, transform: 'none' }
+  const showFeedback = useCallback((msg: string) => {
+    setFeedbackMessage(msg)
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current)
+    feedbackTimerRef.current = setTimeout(() => {
+      setFeedbackMessage(null)
+    }, 2200)
+  }, [])
+
+  useEffect(() => {
+    if (quickPanelOpen && quickTab === 'bible' && translations.length === 0) {
+      void initializeBible()
+    }
+  }, [quickPanelOpen, quickTab, translations.length, initializeBible])
+
+  const effectiveOutgoingSlide = animState.outgoingSlide
+  const isAnimating = effectiveOutgoingSlide !== null
+  const activeAnimKey = animState.key
+  const incomingAnimStyle = isAnimating ? getIncomingAnimationStyle(liveTransition) : undefined
+  const outgoingAnimStyle = isAnimating ? getOutgoingAnimationStyle(liveTransition) : undefined
   const sameBackground =
-    isAnimating && outgoingSlide !== null && hasSameSlideBackground(outgoingSlide, liveSlide)
+    isAnimating &&
+    effectiveOutgoingSlide !== null &&
+    hasSameSlideBackground(effectiveOutgoingSlide, liveSlide)
 
   const statusBadgeClass = !isLive
     ? 'bg-zinc-800 text-zinc-400'
@@ -596,31 +586,70 @@ export function LiveOperatorView({
                     <div className="flex h-full w-full items-center justify-center bg-black text-xs font-semibold uppercase tracking-widest text-amber-400/80">
                       Clear Output
                     </div>
-                  ) : isAnimating && outgoingSlide && !sameBackground ? (
+                  ) : isAnimating && effectiveOutgoingSlide && !sameBackground ? (
                     <>
                       <div
+                        key={`live-out-${activeAnimKey}`}
+                        className="selah-transition-layer"
                         style={{
                           position: 'absolute',
                           inset: 0,
                           zIndex: 1,
-                          transition: cssTransition,
-                          willChange: 'opacity, transform',
-                          ...outgoingStyle
+                          ...outgoingAnimStyle
                         }}
                       >
-                        <SlideRenderer slide={outgoingSlide} mode="preview" />
+                        <SlideRenderer slide={effectiveOutgoingSlide} mode="preview" />
                       </div>
                       <div
+                        key={`live-in-${activeAnimKey}`}
+                        className="selah-transition-layer"
                         style={{
                           position: 'absolute',
                           inset: 0,
                           zIndex: 2,
-                          transition: cssTransition,
-                          willChange: 'opacity, transform, clip-path',
-                          ...incomingStyle
+                          ...incomingAnimStyle
                         }}
                       >
                         <SlideRenderer slide={liveSlide} mode="preview" />
+                      </div>
+                    </>
+                  ) : isAnimating && effectiveOutgoingSlide && sameBackground ? (
+                    <>
+                      <div style={{ position: 'absolute', inset: 0, zIndex: 0 }}>
+                        <SlideRenderer
+                          key="live-steady-bg"
+                          slide={liveSlide}
+                          mode="preview"
+                          layers="background"
+                        />
+                      </div>
+                      <div
+                        key={`live-out-fg-${activeAnimKey}`}
+                        className="selah-transition-layer"
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          zIndex: 1,
+                          ...outgoingAnimStyle
+                        }}
+                      >
+                        <SlideRenderer
+                          slide={effectiveOutgoingSlide}
+                          mode="preview"
+                          layers="foreground"
+                        />
+                      </div>
+                      <div
+                        key={`live-in-fg-${activeAnimKey}`}
+                        className="selah-transition-layer"
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          zIndex: 2,
+                          ...incomingAnimStyle
+                        }}
+                      >
+                        <SlideRenderer slide={liveSlide} mode="preview" layers="foreground" />
                       </div>
                     </>
                   ) : (
