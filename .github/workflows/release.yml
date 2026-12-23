@@ -48,14 +48,14 @@ jobs:
               }
             }
           }
-          New-Item -ItemType Directory -Force -Path "release\windows" | Out-Null
-          $probe = "release\windows\.write-test"
+          New-Item -ItemType Directory -Force -Path "release" | Out-Null
+          $probe = "release\.write-test"
           Set-Content -LiteralPath $probe -Value "ok" -NoNewline
           if (-not (Test-Path $probe)) {
-            throw "Failed to verify write permission in release\windows."
+            throw "Failed to verify write permission in release."
           }
           Remove-Item -LiteralPath $probe -Force
-          Write-Host "Prepared writable output directory: release\windows"
+          Write-Host "Prepared writable output directory: release"
 
       - name: Build Windows NSIS & Portable installers
         env:
@@ -86,8 +86,8 @@ jobs:
           name: SELAH-Windows-x64
           if-no-files-found: error
           path: |
-            presentation-app/release/windows/*.exe
-            presentation-app/release/windows/*.blockmap
+            presentation-app/release/*.exe
+            presentation-app/release/*.blockmap
             presentation-app/release/*.yml
 
   build-macos:
@@ -158,7 +158,7 @@ jobs:
           name: SELAH-macOS-${{ matrix.arch }}
           if-no-files-found: error
           path: |
-            presentation-app/release/macos/*.dmg
-            presentation-app/release/macos/*.zip
-            presentation-app/release/macos/*.blockmap
-            presentation-app/release/macos/*.yml
+            presentation-app/release/*.dmg
+            presentation-app/release/*.zip
+            presentation-app/release/*.blockmap
+            presentation-app/release/*.yml

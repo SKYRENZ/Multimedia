@@ -95,8 +95,8 @@ jobs:
 
       - name: Verify packaged macOS artifacts
         run: |
-          test -f "release/macos/SELAH-macOS-${{ matrix.arch }}.dmg"
-          test -f "release/macos/SELAH-macOS-${{ matrix.arch }}.zip"
+          test -f "release/SELAH-macOS-${{ matrix.arch }}.dmg"
+          test -f "release/SELAH-macOS-${{ matrix.arch }}.zip"
           APP_DIR="$(find release -maxdepth 3 -name 'SELAH.app' | head -n 1)"
           test -n "$APP_DIR"
           test -f "$APP_DIR/Contents/Resources/licenses/THIRD_PARTY_NOTICES.md"
@@ -107,5 +107,7 @@ jobs:
           name: SELAH-macOS-${{ matrix.arch }}
           if-no-files-found: error
           path: |
-            presentation-app/release/macos/SELAH-macOS-${{ matrix.arch }}.dmg
-            presentation-app/release/macos/SELAH-macOS-${{ matrix.arch }}.zip
+            presentation-app/release/SELAH-macOS-${{ matrix.arch }}.dmg
+            presentation-app/release/SELAH-macOS-${{ matrix.arch }}.zip
+            presentation-app/release/SELAH-macOS-${{ matrix.arch }}.*.blockmap
+            presentation-app/release/latest-mac*.yml
