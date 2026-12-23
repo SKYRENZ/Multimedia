@@ -56,22 +56,33 @@ jobs:
             Write-Host "Verification build for package.json version $pkgVersion (non-tag run)."
           }
 
-      - name: Stage Windows LibreOffice & Poppler converters if missing
+      - name: Restore Windows x64 converter cache
+        id: converter-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: presentation-app/resources/converters/win
+          key: selah-converters-windows-x64-lo25.8.7-poppler24.08.0-0
+
+      - name: Verify or stage Windows LibreOffice & Poppler converters
         shell: pwsh
         run: |
-          $soffice = "resources\converters\win\libreoffice\program\soffice.exe"
-          $pdftoppm = "resources\converters\win\poppler\Library\bin\pdftoppm.exe"
-          if (-not (Test-Path $soffice) -or -not (Test-Path $pdftoppm)) {
-            Write-Host "Staging missing Windows offline converters..."
-            powershell -ExecutionPolicy Bypass -File scripts/stage-converters.ps1
+          if ("${{ steps.converter-cache.outputs.cache-hit }}" -eq "true") {
+            Write-Host "[Converter Cache] Windows x64 cache restored."
           } else {
-            Write-Host "Using existing staged Windows converters."
+            Write-Host "[Converter Cache] Windows x64 cache miss. Checking local files or downloading converters."
           }
-          if (-not (Test-Path $soffice)) { throw "Missing required converter: $soffice" }
-          if (-not (Test-Path $pdftoppm)) { throw "Missing required converter: $pdftoppm" }
+          powershell -ExecutionPolicy Bypass -File scripts/stage-converters.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "resources\licenses\THIRD_PARTY_NOTICES.md")) {
             throw "Missing required license file: resources\licenses\THIRD_PARTY_NOTICES.md"
           }
+
+      - name: Save Windows x64 converter cache
+        if: steps.converter-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: presentation-app/resources/converters/win
+          key: selah-converters-windows-x64-lo25.8.7-poppler24.08.0-0
 
       - name: Run TypeScript, ESLint, Prettier, and Production Build
         run: |
@@ -183,19 +194,33 @@ jobs:
           }
           "version=$pkgVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-      - name: Stage Windows LibreOffice & Poppler converters if missing
+      - name: Restore Windows x64 converter cache
+        id: converter-cache-release
+        uses: actions/cache/restore@v4
+        with:
+          path: presentation-app/resources/converters/win
+          key: selah-converters-windows-x64-lo25.8.7-poppler24.08.0-0
+
+      - name: Verify or stage Windows LibreOffice & Poppler converters
         shell: pwsh
         run: |
-          $soffice = "resources\converters\win\libreoffice\program\soffice.exe"
-          $pdftoppm = "resources\converters\win\poppler\Library\bin\pdftoppm.exe"
-          if (-not (Test-Path $soffice) -or -not (Test-Path $pdftoppm)) {
-            powershell -ExecutionPolicy Bypass -File scripts/stage-converters.ps1
+          if ("${{ steps.converter-cache-release.outputs.cache-hit }}" -eq "true") {
+            Write-Host "[Converter Cache] Windows x64 cache restored."
+          } else {
+            Write-Host "[Converter Cache] Windows x64 cache miss. Checking local files or downloading converters."
           }
-          if (-not (Test-Path $soffice)) { throw "Missing required converter: $soffice" }
-          if (-not (Test-Path $pdftoppm)) { throw "Missing required converter: $pdftoppm" }
+          powershell -ExecutionPolicy Bypass -File scripts/stage-converters.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "resources\licenses\THIRD_PARTY_NOTICES.md")) {
             throw "Missing required license file: resources\licenses\THIRD_PARTY_NOTICES.md"
           }
+
+      - name: Save Windows x64 converter cache
+        if: steps.converter-cache-release.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: presentation-app/resources/converters/win
+          key: selah-converters-windows-x64-lo25.8.7-poppler24.08.0-0
 
       - name: Verify code signing credentials for release
         env:
