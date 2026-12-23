@@ -5,7 +5,7 @@ import { join, resolve } from 'path'
 
 const args = process.argv.slice(2)
 const asJson = args.includes('--json')
-const runCiCheck = args.includes('--ci-check')
+const runCiCheck = args.includes('--ci-check') || !args.includes('--fast')
 const dirFlagIdx = args.indexOf('--dir')
 const targetDir =
   dirFlagIdx >= 0 && args[dirFlagIdx + 1] ? resolve(args[dirFlagIdx + 1]) : process.cwd()
@@ -101,16 +101,16 @@ if (existsSync(pkgPath) && existsSync(lockPath)) {
         }
       }
       // Verify declared dependencies inside optional wasm32-wasi parent packages have entries
+      // (npm 10 CI requires these entries even when bundleDependencies is set)
       if (
         (pkgKey.endsWith('@tailwindcss/oxide-wasm32-wasi') ||
           pkgKey.endsWith('@rolldown/binding-wasm32-wasi')) &&
         meta.dependencies
       ) {
-        const bundledSet = new Set(meta.bundleDependencies ?? [])
         for (const depName of Object.keys(meta.dependencies)) {
           const nestedKey = `${pkgKey}/node_modules/${depName}`
           const rootKey = `node_modules/${depName}`
-          if (!packages[nestedKey] && !packages[rootKey] && !bundledSet.has(depName)) {
+          if (!packages[nestedKey] && !packages[rootKey]) {
             issues.push(`Missing transitive dependency ${depName} required by ${pkgKey}`)
           }
         }
@@ -123,12 +123,16 @@ if (existsSync(pkgPath) && existsSync(lockPath)) {
 
 if (runCiCheck && issues.length === 0) {
   try {
-    execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci', '--dry-run'], {
-      cwd: targetDir,
-      encoding: 'utf8',
-      shell: process.platform === 'win32',
-      stdio: 'pipe'
-    })
+    execFileSync(
+      process.platform === 'win32' ? 'npm.cmd' : 'npm',
+      ['ci', '--dry-run', '--ignore-scripts'],
+      {
+        cwd: targetDir,
+        encoding: 'utf8',
+        shell: process.platform === 'win32',
+        stdio: 'pipe'
+      }
+    )
   } catch (err) {
     const stderr = err.stderr ? String(err.stderr).trim() : err.message
     issues.push(`npm ci --dry-run failed: ${stderr}`)

@@ -100,7 +100,7 @@ All runtime tests below were executed in isolated Electron main-process runs (`t
 ## === CROSS-PLATFORM COMPATIBILITY & PRE-RELEASE VALIDATION ===
 
 - **Preflight**: `npm run preflight` (`validate-deps.mjs`, `typecheck`, `lint`, `cross-platform-audit.mjs`, `build`).
-- **Root Cause of `@emnapi/*` CI Issue**: `@tailwindcss/oxide-wasm32-wasi@4.3.5` (optional) declares `@emnapi/{core@1.11.3, runtime@1.11.3, wasi-threads@1.2.3}` as `bundleDependencies` (`inBundle: true`). `npm run deps:repair` regenerated `package-lock.json` cleanly and verified `npm ci --dry-run`.
+- **Root Cause of `@emnapi/*` CI Issue**: `@tailwindcss/oxide-wasm32-wasi@4.3.5` (optional) bundles `@emnapi/{core@1.11.3, runtime@1.11.3, wasi-threads@1.2.3}`. Local `npm 11.6.2` omitted `inBundle` entries for `@emnapi/runtime@1.11.3` and `@emnapi/core@1.11.3` when generating `package-lock.json`, causing `npm 10` on GitHub Actions (`node-version: '22'`) to fail `npm ci` with `EUSAGE Missing: @emnapi/runtime@1.11.3 from lock file`. Regenerating `package-lock.json` with `npm@10.9.2` (and pinning `repair-lockfile.mjs` to `npm@10.9.2`) resolves both `npm 10` and `npm 11` `npm ci`.
 - **Git Hooks**: `npm run hooks:install` installed `.git/hooks/pre-commit` and `.git/hooks/pre-push`.
 - **CI Workflow**: `.github/workflows/compatibility-check.yml` (`Windows Compatibility`, `macOS Compatibility`).
 
