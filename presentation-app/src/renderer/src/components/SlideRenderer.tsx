@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { BackgroundFit, Slide, VerticalAlign } from '@shared/types'
+import type { BackgroundFit, Slide, SlideElement, VerticalAlign } from '@shared/types'
 
 export type SlideRenderMode = 'preview' | 'thumbnail' | 'output'
 export type SlideRenderLayers = 'all' | 'background' | 'foreground'
@@ -12,7 +12,9 @@ interface SlideRendererProps {
   mode?: SlideRenderMode
   layers?: SlideRenderLayers
   paused?: boolean
+  editingElementId?: string | null
   className?: string
+  onScaleChange?: (scale: number) => void
   onOverflowChange?: (isOverflowing: boolean) => void
   onImageErrorChange?: (hasError: boolean) => void
 }
@@ -72,7 +74,9 @@ export function SlideRenderer({
   mode = 'preview',
   layers = 'all',
   paused = false,
+  editingElementId = null,
   className = '',
+  onScaleChange,
   onOverflowChange,
   onImageErrorChange
 }: SlideRendererProps): React.JSX.Element {
@@ -95,13 +99,14 @@ export function SlideRenderer({
         clientHeight / LOGICAL_SLIDE_HEIGHT
       )
       setScale(nextScale)
+      onScaleChange?.(nextScale)
     }
 
     updateScale()
     const observer = new ResizeObserver(updateScale)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [])
+  }, [onScaleChange])
 
   useLayoutEffect(() => {
     if (!onOverflowChange) return
@@ -389,6 +394,123 @@ export function SlideRenderer({
             )}
           </div>
         ) : null}
+
+        {/* Layer 5: Editable Slide Elements (Text, Image, Shape) */}
+        {renderForeground &&
+          Array.isArray(slide.elements) &&
+          slide.elements.length > 0 &&
+          [...slide.elements]
+            .filter((el) => el.visible)
+            .sort((a, b) => a.zIndex - b.zIndex)
+            .map((el: SlideElement) => {
+              const baseStyle: React.CSSProperties = {
+                position: 'absolute',
+                left: `${el.x}px`,
+                top: `${el.y}px`,
+                width: `${el.width}px`,
+                height: `${el.height}px`,
+                zIndex: 20 + el.zIndex,
+                opacity: Math.max(0, Math.min(100, el.opacity ?? 100)) / 100,
+                transform: el.rotation ? `rotate(${el.rotation}deg)` : undefined,
+                transformOrigin: 'center center',
+                pointerEvents: 'none',
+                boxSizing: 'border-box'
+              }
+
+              if (el.type === 'text') {
+                return (
+                  <div
+                    key={el.id}
+                    style={{
+                      ...baseStyle,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: mapVerticalAlign(el.verticalAlign),
+                      padding: '12px 16px',
+                      overflow: 'hidden'
+                    }}
+                  >
+                    {editingElementId !== el.id && (
+                      <div
+                        style={{
+                          width: '100%',
+                          color: el.textColor,
+                          fontFamily: mapFontFamilyWithFallback(el.fontFamily),
+                          fontSize: `${el.fontSize}px`,
+                          fontWeight: el.fontWeight,
+                          lineHeight: el.lineHeight ?? 1.25,
+                          textShadow: el.textShadow ? '0 4px 16px rgba(0,0,0,0.85)' : 'none',
+                          textAlign: el.horizontalAlign,
+                          whiteSpace: 'pre-wrap',
+                          overflowWrap: 'break-word'
+                        }}
+                      >
+                        {el.text}
+                      </div>
+                    )}
+                  </div>
+                )
+              }
+
+              if (el.type === 'image') {
+                const src = `stage-media://${mode === 'thumbnail' ? 'thumb' : 'asset'}/${el.imageAssetId}`
+                return (
+                  <div key={el.id} style={{ ...baseStyle, overflow: 'hidden' }}>
+                    <img
+                      src={src}
+                      alt=""
+                      draggable={false}
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: mapObjectFit(el.fit),
+                        display: 'block'
+                      }}
+                    />
+                  </div>
+                )
+              }
+
+              if (el.shapeType === 'line') {
+                return (
+                  <div
+                    key={el.id}
+                    style={{
+                      ...baseStyle,
+                      display: 'flex',
+                      alignItems: 'center'
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: '100%',
+                        height: `${Math.max(4, el.borderWidth || 8)}px`,
+                        backgroundColor: el.fillColor,
+                        borderRadius: '9999px'
+                      }}
+                    />
+                  </div>
+                )
+              }
+
+              return (
+                <div
+                  key={el.id}
+                  style={{
+                    ...baseStyle,
+                    backgroundColor: el.fillColor,
+                    border:
+                      el.borderWidth > 0 ? `${el.borderWidth}px solid ${el.borderColor}` : 'none',
+                    borderRadius:
+                      el.shapeType === 'ellipse'
+                        ? '9999px'
+                        : el.shapeType === 'rounded-rectangle'
+                          ? `${el.borderRadius}px`
+                          : '0px'
+                  }}
+                />
+              )
+            })}
       </div>
     </div>
   )

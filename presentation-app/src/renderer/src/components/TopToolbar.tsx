@@ -3,6 +3,7 @@ import type {
   DisplayInfo,
   OutputMode,
   PresentationSaveStatus,
+  SettingsTabId,
   ShortcutMap,
   SlideType
 } from '@shared/types'
@@ -14,6 +15,8 @@ export type AppView = 'presentation' | 'library' | 'songs' | 'bible' | 'media'
 interface TopToolbarProps {
   activeView: AppView
   onChangeView: (view: AppView) => void
+  presentationMode: 'editor' | 'live'
+  onChangePresentationMode: (mode: 'editor' | 'live') => void
   activePresentationName: string | null
   saveStatus: PresentationSaveStatus
   onSavePresentation: () => void
@@ -36,7 +39,8 @@ interface TopToolbarProps {
   onGoLive: () => void
   onToggleOutputMode: (mode: OutputMode) => void
   onOpenStageDisplay: () => void
-  onOpenShortcuts: () => void
+  onOpenSettingsTab: (tab: SettingsTabId) => void
+  onOpenHelp: () => void
   onOpenThemeEditor: () => void
   onPresent: () => void
   onStop: () => void
@@ -45,6 +49,8 @@ interface TopToolbarProps {
 export function TopToolbar({
   activeView,
   onChangeView,
+  presentationMode,
+  onChangePresentationMode,
   activePresentationName,
   saveStatus,
   onSavePresentation,
@@ -67,26 +73,33 @@ export function TopToolbar({
   onGoLive,
   onToggleOutputMode,
   onOpenStageDisplay,
-  onOpenShortcuts,
+  onOpenSettingsTab,
+  onOpenHelp,
   onOpenThemeEditor,
   onPresent,
   onStop
 }: TopToolbarProps): React.JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false)
+  const [utilityMenuOpen, setUtilityMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const utilityRef = useRef<HTMLDivElement | null>(null)
   const canPresent = hasSelectedSlide && selectedDisplayId !== null
 
   useEffect(() => {
-    if (!menuOpen) return
+    if (!menuOpen && !utilityMenuOpen) return
 
     const handleMouseDown = (e: MouseEvent): void => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false)
       }
+      if (utilityRef.current && !utilityRef.current.contains(e.target as Node)) {
+        setUtilityMenuOpen(false)
+      }
     }
     const handleKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         setMenuOpen(false)
+        setUtilityMenuOpen(false)
       }
     }
 
@@ -96,7 +109,7 @@ export function TopToolbar({
       window.removeEventListener('mousedown', handleMouseDown)
       window.removeEventListener('keydown', handleKeyDown)
     }
-  }, [menuOpen])
+  }, [menuOpen, utilityMenuOpen])
 
   const handleCreate = (type: SlideType): void => {
     setMenuOpen(false)
@@ -120,19 +133,19 @@ export function TopToolbar({
           {(
             [
               { id: 'presentation', label: 'Presentation' },
-              { id: 'library', label: 'Library' },
               { id: 'songs', label: 'Songs' },
               { id: 'bible', label: 'Bible' },
-              { id: 'media', label: 'Media' }
+              { id: 'media', label: 'Media' },
+              { id: 'library', label: 'Library' }
             ] as { id: AppView; label: string }[]
           ).map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => onChangeView(item.id)}
-              className={`cursor-pointer rounded px-2 py-1 text-xs font-medium ${
+              className={`cursor-pointer rounded px-2.5 py-1 text-xs font-medium ${
                 activeView === item.id
-                  ? 'bg-zinc-800 text-zinc-100'
+                  ? 'bg-sky-600/90 text-white'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
@@ -143,6 +156,34 @@ export function TopToolbar({
 
         {activeView === 'presentation' && (
           <div className="flex items-center gap-1.5">
+            <div
+              role="group"
+              aria-label="Workspace mode"
+              className="flex items-center rounded-md border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]"
+            >
+              <button
+                type="button"
+                onClick={() => onChangePresentationMode('editor')}
+                className={`cursor-pointer rounded px-2 py-1 font-medium ${
+                  presentationMode === 'editor'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Editor
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangePresentationMode('live')}
+                className={`cursor-pointer rounded px-2 py-1 font-medium ${
+                  presentationMode === 'live'
+                    ? 'bg-emerald-600/90 text-white'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Live Mode
+              </button>
+            </div>
             <div ref={menuRef} className="relative">
               <button
                 type="button"
@@ -352,33 +393,6 @@ export function TopToolbar({
 
         <button
           type="button"
-          onClick={onOpenStageDisplay}
-          title="Open Stage Display Window"
-          className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
-        >
-          Stage
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenThemeEditor}
-          title="Global Slide Styling & Theme Presets"
-          className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs font-medium text-sky-300 hover:bg-zinc-700"
-        >
-          Theme
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenShortcuts}
-          title="Settings, Shortcuts & System Diagnostics"
-          className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
-        >
-          Settings
-        </button>
-
-        <button
-          type="button"
           onClick={onPresent}
           disabled={!canPresent}
           className="cursor-pointer rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
@@ -395,6 +409,105 @@ export function TopToolbar({
         >
           Stop
         </button>
+
+        <div ref={utilityRef} className="relative">
+          <button
+            type="button"
+            onClick={() => setUtilityMenuOpen((prev) => !prev)}
+            aria-expanded={utilityMenuOpen}
+            aria-haspopup="menu"
+            className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+          >
+            Utilities ▾
+          </button>
+
+          {utilityMenuOpen && (
+            <div
+              role="menu"
+              className="absolute top-full right-0 z-50 mt-1.5 w-52 rounded-md border border-zinc-700 bg-zinc-900 py-1 shadow-2xl"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setUtilityMenuOpen(false)
+                  onOpenThemeEditor()
+                }}
+                className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-sky-300 hover:bg-zinc-800"
+              >
+                Themes &amp; Presets
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setUtilityMenuOpen(false)
+                  onOpenStageDisplay()
+                }}
+                className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+              >
+                Stage Display Window
+              </button>
+              <div className="my-1 border-t border-zinc-800" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setUtilityMenuOpen(false)
+                  onOpenSettingsTab('general')
+                }}
+                className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+              >
+                Settings
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setUtilityMenuOpen(false)
+                  onOpenSettingsTab('shortcuts')
+                }}
+                className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+              >
+                Keyboard Shortcuts
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setUtilityMenuOpen(false)
+                  onOpenSettingsTab('diagnostics')
+                }}
+                className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+              >
+                System Diagnostics
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setUtilityMenuOpen(false)
+                  onOpenSettingsTab('updates')
+                }}
+                className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+              >
+                Application Updates
+              </button>
+              <div className="my-1 border-t border-zinc-800" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setUtilityMenuOpen(false)
+                  onOpenHelp()
+                }}
+                className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-zinc-800"
+              >
+                Help &amp; Quick Guide
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   )

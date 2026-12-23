@@ -64,6 +64,13 @@ function collectReferencedAssetIds(slides: Slide[], style?: SlideStyle): string[
     ) {
       ids.add(slide.background.imageAssetId)
     }
+    if (Array.isArray(slide.elements)) {
+      for (const el of slide.elements) {
+        if (el.type === 'image' && el.imageAssetId) {
+          ids.add(el.imageAssetId)
+        }
+      }
+    }
   }
   if (
     style?.background &&
@@ -542,21 +549,36 @@ export class PresentationDeckTransferManager {
 
       // Remap slide and style asset IDs to restored local IDs
       const remappedSlides = payload.presentation.slides.map((slide) => {
+        let nextSlide = slide
         const assetId = slide.background.imageAssetId
         if (
           (slide.background.type === 'image' || slide.background.type === 'video') &&
           assetId &&
           assetIdMap.has(assetId)
         ) {
-          return {
-            ...slide,
+          nextSlide = {
+            ...nextSlide,
             background: {
-              ...slide.background,
+              ...nextSlide.background,
               imageAssetId: assetIdMap.get(assetId)!
             }
           }
         }
-        return slide
+        if (Array.isArray(nextSlide.elements)) {
+          nextSlide = {
+            ...nextSlide,
+            elements: nextSlide.elements.map((el) => {
+              if (el.type === 'image' && el.imageAssetId && assetIdMap.has(el.imageAssetId)) {
+                return {
+                  ...el,
+                  imageAssetId: assetIdMap.get(el.imageAssetId)!
+                }
+              }
+              return el
+            })
+          }
+        }
+        return nextSlide
       })
 
       let remappedStyle = payload.presentation.presentationStyle

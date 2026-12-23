@@ -1,0 +1,98 @@
+name: Cross-Platform Compatibility Check
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - Dev1
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-compatibility:
+    name: Windows Compatibility
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: presentation-app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: presentation-app/package-lock.json
+
+      - name: Install dependencies (npm ci)
+        run: npm ci
+
+      - name: Validate dependency lockfile & cross-platform rules
+        run: |
+          node scripts/validate-deps.mjs
+          node scripts/cross-platform-audit.mjs
+
+      - name: Run TypeScript, ESLint, and Production Build
+        run: |
+          npm run typecheck
+          npm run lint
+          npm run build
+
+      - name: Verify Windows packaging & converter configuration (non-publishing)
+        shell: pwsh
+        run: |
+          $soffice = "resources\converters\win\libreoffice\program\soffice.exe"
+          $pdftoppm = "resources\converters\win\poppler\Library\bin\pdftoppm.exe"
+          if (-not (Test-Path $soffice) -or -not (Test-Path $pdftoppm)) {
+            powershell -ExecutionPolicy Bypass -File scripts/stage-converters.ps1
+          }
+          if (-not (Test-Path $soffice)) { throw "Missing Windows LibreOffice converter" }
+          if (-not (Test-Path $pdftoppm)) { throw "Missing Windows Poppler converter" }
+          npx electron-builder --win --dir --publish never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  macos-compatibility:
+    name: macOS Compatibility
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: presentation-app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: presentation-app/package-lock.json
+
+      - name: Install dependencies (npm ci)
+        run: npm ci
+
+      - name: Validate dependency lockfile & cross-platform rules
+        run: |
+          node scripts/validate-deps.mjs
+          node scripts/cross-platform-audit.mjs
+
+      - name: Run TypeScript, ESLint, and Production Build
+        run: |
+          npm run typecheck
+          npm run lint
+          npm run build
+
+      - name: Verify macOS converters & unpacked packaging (unsigned, non-publishing)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          chmod +x scripts/stage-converters-mac.sh
+          ./scripts/stage-converters-mac.sh arm64
+          test -x "resources/converters/mac/libreoffice/LibreOffice.app/Contents/MacOS/soffice"
+          test -x "resources/converters/mac/poppler/bin/pdftoppm"
+          npx electron-builder --mac --dir --arm64 -c.mac.identity=null -c.mac.notarize=false --publish never

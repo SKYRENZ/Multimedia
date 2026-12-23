@@ -183,6 +183,13 @@ export function MediaLibraryView({
         const id = slide.background.imageAssetId
         map.set(id, (map.get(id) ?? 0) + 1)
       }
+      if (Array.isArray(slide.elements)) {
+        for (const el of slide.elements) {
+          if (el.type === 'image' && el.imageAssetId) {
+            map.set(el.imageAssetId, (map.get(el.imageAssetId) ?? 0) + 1)
+          }
+        }
+      }
     }
     return map
   }, [slides])

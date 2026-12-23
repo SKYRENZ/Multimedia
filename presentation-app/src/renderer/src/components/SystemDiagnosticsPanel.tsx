@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type {
+  DevCompatibilitySnapshot,
   DiagnosticCategory,
   DiagnosticProgress,
   DiagnosticSession,
@@ -149,6 +150,57 @@ function buildFullReport(snapshot: DiagnosticSnapshot, session: DiagnosticSessio
   return lines.join('\n')
 }
 
+function buildCompatibilityReport(compat: DevCompatibilitySnapshot): string {
+  const stepStatus = (name: string): string => {
+    const step = compat.preflightSteps.find((s) => s.name === name)
+    return step ? (step.ok ? 'PASS' : 'FAIL') : 'NOT RUN'
+  }
+  return [
+    'STAGEPRESENTER COMPATIBILITY REPORT',
+    '',
+    `Generated: ${new Date(compat.generatedAt).toISOString()}`,
+    `Application Version: ${compat.appVersion}`,
+    `Commit SHA: ${compat.commitSha}${compat.isStale ? ` (stale; results from ${compat.resultCommitSha})` : ''}`,
+    `Platform: ${compat.platform}`,
+    '',
+    '=== DEPENDENCIES ===',
+    '',
+    `Node Version: ${compat.nodeVersion}`,
+    `npm Version: ${compat.npmVersion}`,
+    `Lockfile Status: ${compat.lockStatus}`,
+    `Missing Dependencies: ${compat.missingDependencies.join('; ') || 'None'}`,
+    '',
+    '=== LOCAL PREFLIGHT ===',
+    '',
+    `TypeScript: ${stepStatus('TypeScript')}`,
+    `ESLint: ${stepStatus('ESLint')}`,
+    `Tests: ${stepStatus('Cross-Platform Audit')}`,
+    `Build: ${stepStatus('Application Build')}`,
+    '',
+    '=== WINDOWS COMPATIBILITY ===',
+    '',
+    `Local Analysis: ${compat.windows.localAnalysis}`,
+    `CI Result: ${compat.windows.ciResult}`,
+    `Build Result: ${compat.windows.buildResult}`,
+    `Blocking Issues: ${compat.windows.blockingIssues.join('; ') || 'None'}`,
+    '',
+    '=== MACOS COMPATIBILITY ===',
+    '',
+    `Local Analysis: ${compat.macos.localAnalysis}`,
+    `CI Result: ${compat.macos.ciResult}`,
+    `Build Result: ${compat.macos.buildResult}`,
+    `Blocking Issues: ${compat.macos.blockingIssues.join('; ') || 'None'}`,
+    '',
+    '=== RELEASE READINESS ===',
+    '',
+    `Status: ${compat.releaseReadiness}`,
+    `Blocking Checks: ${compat.blockingChecks.join(', ') || 'None'}`,
+    `Required Fixes: ${compat.requiredFixes.join('; ') || 'None'}`,
+    '',
+    'END OF REPORT'
+  ].join('\n')
+}
+
 interface SystemDiagnosticsPanelProps {
   displays: DisplayInfo[]
   selectedDisplayId: number | null
@@ -169,6 +221,9 @@ export function SystemDiagnosticsPanel({
   const [displayTestActive, setDisplayTestActive] = useState(false)
   const [displayTestError, setDisplayTestError] = useState<string | null>(null)
   const [targetDisplayId, setTargetDisplayId] = useState<number | null>(selectedDisplayId)
+  const [compat, setCompat] = useState<DevCompatibilitySnapshot | null>(null)
+  const [compatBusy, setCompatBusy] = useState(false)
+  const [compatCopied, setCompatCopied] = useState(false)
 
   const effectiveTargetDisplayId = targetDisplayId ?? selectedDisplayId ?? displays[0]?.id ?? null
 
@@ -184,6 +239,11 @@ export function SystemDiagnosticsPanel({
     const unsub = window.api.onDiagnosticProgress((prog) => {
       setProgress(prog.running ? prog : null)
     })
+    if (window.api.getCompatibilitySnapshot) {
+      void window.api.getCompatibilitySnapshot().then((c) => {
+        if (active) setCompat(c)
+      })
+    }
     return () => {
       active = false
       unsub()
@@ -591,6 +651,129 @@ export function SystemDiagnosticsPanel({
           </div>
         )
       })}
+
+      {/* Development-Only Cross-Platform Compatibility Section */}
+      {compat && (
+        <div className="space-y-3 rounded-lg border border-sky-500/30 bg-zinc-950/70 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold text-sky-300">
+                DEVELOPMENT COMPATIBILITY (Commit {compat.commitSha}
+                {compat.isStale ? ' · STALE' : ''})
+              </div>
+              <div className="text-[11px] text-zinc-400">
+                Release Readiness:{' '}
+                <span
+                  className={
+                    compat.releaseReadiness === 'READY'
+                      ? 'font-semibold text-emerald-300'
+                      : compat.releaseReadiness === 'BLOCKED'
+                        ? 'font-semibold text-rose-300'
+                        : 'font-semibold text-amber-300'
+                  }
+                >
+                  {compat.releaseReadiness}
+                </span>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                disabled={compatBusy}
+                onClick={async () => {
+                  if (!window.api.runLocalPreflight) return
+                  setCompatBusy(true)
+                  try {
+                    setCompat(await window.api.runLocalPreflight())
+                  } finally {
+                    setCompatBusy(false)
+                  }
+                }}
+                className="cursor-pointer rounded bg-sky-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+              >
+                {compatBusy ? 'Running...' : 'Run Local Preflight'}
+              </button>
+              <button
+                type="button"
+                disabled={compatBusy}
+                onClick={async () => {
+                  if (!window.api.validateDependencies) return
+                  setCompatBusy(true)
+                  try {
+                    setCompat(await window.api.validateDependencies())
+                  } finally {
+                    setCompatBusy(false)
+                  }
+                }}
+                className="cursor-pointer rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700 disabled:opacity-50"
+              >
+                Validate Dependencies
+              </button>
+              <button
+                type="button"
+                disabled={compatBusy}
+                onClick={async () => {
+                  if (!window.api.repairDependencyLockfile) return
+                  setCompatBusy(true)
+                  try {
+                    setCompat(await window.api.repairDependencyLockfile())
+                  } finally {
+                    setCompatBusy(false)
+                  }
+                }}
+                className="cursor-pointer rounded border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[11px] text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+              >
+                Fix Dependency Lockfile
+              </button>
+              <button
+                type="button"
+                onClick={() => void window.api.openCiResults?.()}
+                className="cursor-pointer rounded border border-zinc-700 px-2 py-1 text-[11px] text-zinc-300 hover:bg-zinc-800"
+              >
+                Open CI Results
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(buildCompatibilityReport(compat))
+                  setCompatCopied(true)
+                  setTimeout(() => setCompatCopied(false), 2000)
+                }}
+                className="cursor-pointer rounded border border-zinc-700 px-2 py-1 text-[11px] text-zinc-300 hover:bg-zinc-800"
+              >
+                {compatCopied ? 'Copied!' : 'Copy Compatibility Report'}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 text-[11px]">
+            <div className="rounded border border-zinc-800 bg-zinc-900/70 p-2">
+              <div className="font-semibold text-zinc-300">DEPENDENCIES</div>
+              <div className="mt-1 text-zinc-400">Lockfile: {compat.lockStatus}</div>
+              <div className="text-zinc-400">Node: {compat.nodeVersion}</div>
+              <div className="text-zinc-400">npm: {compat.npmVersion}</div>
+            </div>
+            <div className="rounded border border-zinc-800 bg-zinc-900/70 p-2">
+              <div className="font-semibold text-zinc-300">WINDOWS</div>
+              <div className="mt-1 text-zinc-400">Local: {compat.windows.localAnalysis}</div>
+              <div className="text-zinc-400">CI: {compat.windows.ciResult}</div>
+              <div className="text-zinc-400">Build: {compat.windows.buildResult}</div>
+            </div>
+            <div className="rounded border border-zinc-800 bg-zinc-900/70 p-2">
+              <div className="font-semibold text-zinc-300">MACOS</div>
+              <div className="mt-1 text-zinc-400">Static: {compat.macos.localAnalysis}</div>
+              <div className="text-zinc-400">CI: {compat.macos.ciResult}</div>
+              <div className="text-zinc-400">Build: {compat.macos.buildResult}</div>
+            </div>
+          </div>
+
+          {compat.lastRepairMessage && (
+            <div className="rounded border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-300">
+              {compat.lastRepairMessage}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
