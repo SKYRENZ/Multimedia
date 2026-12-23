@@ -165,6 +165,14 @@ export function ApplicationUpdatesPanel({
                 >
                   Download Portable Release
                 </button>
+              ) : updateState.runtimeTarget === 'mac' ? (
+                <button
+                  type="button"
+                  onClick={() => void onOpenReleasePage()}
+                  className="cursor-pointer rounded bg-emerald-600 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-500"
+                >
+                  Open Release Page
+                </button>
               ) : isReady ? (
                 <button
                   type="button"
@@ -192,6 +200,14 @@ export function ApplicationUpdatesPanel({
               Portable build detected: download the new portable executable from GitHub Releases,
               close StagePresenter, and replace the `.exe` manually. Your `userData` folder will
               remain intact.
+            </p>
+          )}
+
+          {updateState.runtimeTarget === 'mac' && (
+            <p className="rounded border border-sky-500/30 bg-sky-500/10 px-2.5 py-2 text-[11px] text-sky-200">
+              macOS manual update: click <strong>Open Release Page</strong>, download the matching{' '}
+              <code>.dmg</code> (Apple Silicon arm64 or Intel x64), and drag SELAH into
+              Applications. Automatic in-app replacement requires an Apple Developer certificate.
             </p>
           )}
 

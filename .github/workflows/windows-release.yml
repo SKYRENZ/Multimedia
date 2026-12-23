@@ -86,14 +86,14 @@ jobs:
               }
             }
           }
-          New-Item -ItemType Directory -Force -Path "release\windows" | Out-Null
-          $probe = "release\windows\.write-test"
+          New-Item -ItemType Directory -Force -Path "release" | Out-Null
+          $probe = "release\.write-test"
           Set-Content -LiteralPath $probe -Value "ok" -NoNewline
           if (-not (Test-Path $probe)) {
-            throw "Failed to verify write permission in release\windows."
+            throw "Failed to verify write permission in release."
           }
           Remove-Item -LiteralPath $probe -Force
-          Write-Host "Prepared writable output directory: release\windows"
+          Write-Host "Prepared writable output directory: release"
 
       - name: Package Windows NSIS & Portable (non-publishing)
         env:
@@ -125,9 +125,9 @@ jobs:
         run: |
           $v = "${{ steps.version.outputs.version }}"
           $required = @(
-            "release\windows\SELAH-Setup-$v.exe",
-            "release\windows\SELAH-Setup-$v.exe.blockmap",
-            "release\windows\SELAH-Portable-$v.exe",
+            "release\SELAH-Setup-$v.exe",
+            "release\SELAH-Setup-$v.exe.blockmap",
+            "release\SELAH-Portable-$v.exe",
             "release\latest.yml",
             "release\win-unpacked\resources\licenses\THIRD_PARTY_NOTICES.md"
           )
@@ -144,9 +144,9 @@ jobs:
           name: SELAH-Windows-x64-${{ steps.version.outputs.version }}
           if-no-files-found: error
           path: |
-            presentation-app/release/windows/SELAH-Setup-*.exe
-            presentation-app/release/windows/SELAH-Setup-*.exe.blockmap
-            presentation-app/release/windows/SELAH-Portable-*.exe
+            presentation-app/release/SELAH-Setup-*.exe
+            presentation-app/release/SELAH-Setup-*.exe.blockmap
+            presentation-app/release/SELAH-Portable-*.exe
             presentation-app/release/latest.yml
 
   release-windows:
@@ -225,14 +225,14 @@ jobs:
               }
             }
           }
-          New-Item -ItemType Directory -Force -Path "release\windows" | Out-Null
-          $probe = "release\windows\.write-test"
+          New-Item -ItemType Directory -Force -Path "release" | Out-Null
+          $probe = "release\.write-test"
           Set-Content -LiteralPath $probe -Value "ok" -NoNewline
           if (-not (Test-Path $probe)) {
-            throw "Failed to verify write permission in release\windows."
+            throw "Failed to verify write permission in release."
           }
           Remove-Item -LiteralPath $probe -Force
-          Write-Host "Prepared writable output directory: release\windows"
+          Write-Host "Prepared writable output directory: release"
 
       - name: Build, Sign, and Publish Windows Draft Release
         env:
@@ -251,9 +251,9 @@ jobs:
 
           $v = "${{ steps.version.outputs.version }}"
           foreach ($path in @(
-            "release\windows\SELAH-Setup-$v.exe",
-            "release\windows\SELAH-Setup-$v.exe.blockmap",
-            "release\windows\SELAH-Portable-$v.exe",
+            "release\SELAH-Setup-$v.exe",
+            "release\SELAH-Setup-$v.exe.blockmap",
+            "release\SELAH-Portable-$v.exe",
             "release\latest.yml"
           )) {
             if (-not (Test-Path $path)) {
