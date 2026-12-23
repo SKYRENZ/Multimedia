@@ -1,10 +1,11 @@
-name: Build & Package SELAH
+name: Build & Package SELAH (Manual Unified Release)
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - 'v*'
+
+concurrency:
+  group: unified-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-windows:

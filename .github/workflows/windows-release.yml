@@ -6,6 +6,10 @@ on:
     tags:
       - 'v*.*.*'
 
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -69,10 +73,11 @@ jobs:
             throw "Missing required license file: resources\licenses\THIRD_PARTY_NOTICES.md"
           }
 
-      - name: Run TypeScript, ESLint, and Production Build
+      - name: Run TypeScript, ESLint, Prettier, and Production Build
         run: |
           npm run typecheck
           npm run lint
+          npx prettier --check .
           npm run build
 
       - name: Package Windows NSIS & Portable (non-publishing)
@@ -181,10 +186,11 @@ jobs:
             throw "Missing WIN_CSC_LINK or WIN_CSC_KEY_PASSWORD secrets. Refusing to publish unsigned Windows release artifacts when update signature verification is enabled."
           }
 
-      - name: Run TypeScript, ESLint, and Production Build
+      - name: Run TypeScript, ESLint, Prettier, and Production Build
         run: |
           npm run typecheck
           npm run lint
+          npx prettier --check .
           npm run build
 
       - name: Build, Sign, and Publish Windows Draft Release
