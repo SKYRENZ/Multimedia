@@ -57,7 +57,7 @@ presentation-app/
 
 ## Unified Media Library Architecture
 
-- **Single Source of Truth**: `MediaManager` (`src/main/MediaManager.ts`) manages all media files and metadata in `app.getPath('userData')/media/catalog.json`, while `useMediaStore` (`src/renderer/src/store/mediaStore.ts`) exposes the shared catalog and disk-measured `MediaStorageStats` to both `MediaLibraryView` and `BackgroundPanel`.
+- **Single Source of Truth**: `MediaManager` (`src/main/MediaManager.ts`) manages all media files and metadata in `app.getPath('userData')/media/catalog.json` (with `catalog.bak.json` backups, serialized `writeQueue`, and corruption write-blocking), while `useMediaStore` (`src/renderer/src/store/mediaStore.ts`) exposes the shared catalog and disk-measured `MediaStorageStats` to both `MediaLibraryView` and `BackgroundPanel`.
 - **Managed Storage Layout & Future Linked Mode**:
   - `userData/media/images/` — permanent imported images (`PNG`, `JPG`, `JPEG`, `WebP`, `GIF`, `BMP`, `AVIF` <= 50 MB).
   - `userData/media/videos/` — permanent imported videos (`MP4`, `WebM`, and runtime-decodable `MOV` <= 2 GB).
@@ -99,7 +99,7 @@ presentation-app/
   - **Freeze**: Captures `frozenSlide` when entering `'frozen'` and passes `paused={true}` to `SlideRenderer` so video playback pauses in place without losing position; subsequent preview or Go Live updates modify `activeSlide` without altering the frozen projector frame until Normal is restored.
 - **Stage Display (`StageDisplayView`)**: Separate operator window (`?mode=stage-display`) displaying actual Live content, Next slide, Current Reference, and `LIVE | BLACK | CLEAR | FROZEN | OFFLINE` badge in high-contrast typography.
 - **Monitor Disconnection Recovery**: If the active projector monitor disconnects, `PresentationManager` destroys the lost output window, preserves `activeSlide`, sets `connectionStatus: 'disconnected'`, and displays an operator warning—never redirecting public output onto the operator's primary monitor.
-- **Keyboard Shortcuts & Settings (`SettingsManager`)**: Persists customizable shortcuts (`ArrowRight`, `ArrowLeft`, `Space`, `B`, `C`, `F`, `Enter`, `Escape`), preferred monitor (`id` + `label`), and `clearBackgroundColor` in `userData/settings/settings.json` with duplicate-shortcut conflict detection.
+- **Keyboard Shortcuts & Settings (`SettingsManager`)**: Persists customizable shortcuts (`ArrowRight`, `ArrowLeft`, `Space`, `B`, `C`, `F`, `Enter`, `Escape`), preferred monitor (`id` + `label`), and `clearBackgroundColor` in `userData/settings/settings.json` (with `settings.bak.json` backup recovery and serialized writes) with duplicate-shortcut conflict detection.
 
 ## Offline PowerPoint (.pptx) Import Architecture
 
@@ -117,7 +117,7 @@ presentation-app/
   - `electron-builder.yml` targets Windows (`nsis` + `portable` x64 -> `release/windows/`) and macOS (`dmg` + `zip` x64/arm64 -> `release/macos/`) with `hardenedRuntime`, `entitlements.mac.plist`, and optional CI signing/notarization via environment variables (`.github/workflows/release.yml`).
   - `PresentationManager` uses `simpleFullscreen` on macOS (`darwin`) so fullscreen output stays pinned to the selected external display without triggering macOS Space transitions.
 - **Storage, Aspect Ratio & Persistence**:
-  - Stores imported presentation assets in `userData/presentations/assets/<id>/`, thumbnails in `userData/presentations/thumbs/<id>/`, catalog metadata in `userData/presentations/catalog.json`, and active deck state in `userData/presentations/active-deck.json` (with `active-deck.bak.json` backup), served via `stage-media://pptx/<id>/<slideNumber>` and `stage-media://pptx-thumb/<id>/<slideNumber>`.
+  - Stores imported presentation assets in `userData/presentations/assets/<id>/`, thumbnails in `userData/presentations/thumbs/<id>/`, catalog metadata in `userData/presentations/catalog.json` (with `catalog.bak.json` backup and corruption write-blocking), and active deck state in `userData/presentations/active-deck.json` (with `active-deck.bak.json` backup recovery and `beforeunload` flush), served via `stage-media://pptx/<id>/<slideNumber>` and `stage-media://pptx-thumb/<id>/<slideNumber>`.
   - `SlideRenderer` renders imported slides with `fit: 'contain'` inside the `1920×1080` logical canvas so `4:3` presentations keep their exact proportions without stretching into `16:9`.
 
 ## Global Slide Styling & Theme Presets
@@ -128,7 +128,7 @@ presentation-app/
   - **Background**: Reuses `SlideBackground` (`solid`, `image`, `video`, `fit`, `imageOpacity`, `overlay`) and `useMediaStore` without duplicating media management.
   - **Layout**: `marginX`, `marginY`, and `maxWidthPercent` in logical `1920×1080` coordinates inside `SlideRenderer`.
 - **Presets & Persistence (`ThemeManager`)**:
-  - `ThemeManager` (`src/main/ThemeManager.ts`) persists `StylePreset[]` (including starter presets `Classic Worship`, `Dark Worship`, `Youth Service`, `Minimal Scripture`) and `defaultStyle` in `userData/themes/themes.json` with `themes.bak.json` backups.
+  - `ThemeManager` (`src/main/ThemeManager.ts`) persists `StylePreset[]` (including starter presets `Classic Worship`, `Dark Worship`, `Youth Service`, `Minimal Scripture`) and `defaultStyle` in `userData/themes/themes.json` with `themes.bak.json` backups, backup recovery, serialized writes, and corruption write-blocking so unreadable/corrupted files are never overwritten with defaults.
   - `Song.style` is persisted directly in `userData/songs/songs.json` without resetting existing song data.
 - **Bulk Updates & Undo**:
   - `StyleEditorModal` (`src/renderer/src/components/StyleEditorModal.tsx`) supports `This Song`, `Current Presentation`, and `Default Style` scopes, previews changes live without affecting the projector, shows affected slide counts, preserves slide IDs/order/lyrics/references, and supports **Undo Bulk Style** via `useSlideStore.styleUndoStack`.
@@ -148,7 +148,7 @@ presentation-app/
 ## Presentation Library & Persistent Deck Management
 
 - **Storage Architecture (`PresentationLibraryManager.ts`)**: Stores reusable saved decks in `userData/presentations/library/` (`catalog.json`, `catalog.bak.json`, and `decks/<id>/{presentation.json, thumbnail.png}`) cleanly isolated from `PptxImportManager`'s `userData/presentations/{assets,thumbs,catalog.json}` directory.
-- **Data Safety & Autosave**: Uses serialized write queues, atomic `.tmp` + `rename` writes, automatic `catalog.bak.json` backups, corruption detection that pauses destructive writes, debounced autosave (1.5s) for opened saved presentations, `beforeunload` flush, and an `UnsavedChangesModal` guard when switching decks with unsaved edits.
+- **Data Safety & Autosave**: Uses serialized write queues, atomic `.tmp` + `rename` writes (with Windows `EPERM`/`EBUSY` fallback), automatic `catalog.bak.json` backups, corruption detection that pauses destructive writes, debounced autosave (1.5s) for opened saved presentations, `beforeunload` flush (skipping async thumbnail generation so IPC save dispatches immediately), and an `UnsavedChangesModal` guard when switching decks with unsaved edits.
 - **Asset References & Thumbnails**: Saved decks reference `MediaManager` asset IDs and `PptxImportManager` slide sources without duplicating media binaries. `MediaManager.deleteAsset` checks `presentationLibraryManager.getAllReferencedMediaIds()` in addition to active slides and live output so shared images/videos cannot be deleted while used by any saved presentation. First-slide thumbnails (`320×180` PNG) are generated offscreen on HTML5 Canvas (`slideThumbnail.ts`) and served via `stage-media://library-thumb/<id>`.
 
 ## Portable Media Library Transfer (.selah)
@@ -161,3 +161,21 @@ presentation-app/
 
 - **Deck Archive (`PresentationDeckTransferManager.ts`)**: Reuses `StreamingZipWriter` and SHA-256 verification to package an individual saved presentation (`manifest.json`, `presentation.json`, referenced `assets/{images,videos,pptx}/`, optional `thumbnail.png`, and `integrity/checksums.json`) without exporting unrelated library media.
 - **Asset Restoration & Conflict Handling**: On import, verifies SHA-256 checksums, reuses existing local Media Library assets by SHA-256 or registers newly restored assets into `MediaManager` (remapping slide/style `imageAssetId` references cleanly), detects duplicate presentation titles with rename support, and preserves existing presentations.
+
+## Built-in Reliability Test Center (System Diagnostics)
+
+- **UI Location**: **Settings (Shortcuts & Output modal) > System Diagnostics** (`SystemDiagnosticsPanel.tsx` inside `ShortcutSettingsModal.tsx`), with a dedicated `?mode=display-test` window (`ExternalDisplayTestPattern.tsx`).
+- **Centralized Runner (`DiagnosticsManager.ts`)**: Executes RC.1 (Data & Storage), RC.2 (Display & Presentation), RC.3 (Media & Migration), and RC.4 (Packaging & Offline) checks with per-test error isolation, 15s bounded timeouts, cancellation, path sanitization (`<userData>`, `<userHome>`), and isolated temp sandboxes under `userData/diagnostics/sandbox-<uuid>/`.
+- **Live Safety & History**: Safe checks never mutate active slides, Live output, or real user data; `External Display Test` is blocked when `isLive` is true and requires explicit operator confirmation (`PASS` / `FAIL` / `NOT TESTED`). Recent sessions (max 15) are stored in `userData/diagnostics/results.json`.
+
+## Application Update System
+
+- **Framework & Provider**: Uses `electron-updater` (`6.8.12`, compatible with `electron-builder` `26.18.0`) configured for **GitHub Releases** (`SKYRENZ/Multimedia`, `releaseType: draft`) in `electron-builder.yml` and `dev-app-update.yml`.
+- **Main Process (`UpdateManager.ts`)**: Detects runtime target (`nsis`, `portable`, `mac`, `linux`, `development`), disables `autoDownload` and `autoInstallOnAppQuit` unless explicitly enabled, preserves `electron-updater` integrity/signature checks, handles offline/404/ENOSPC/verification failures gracefully, and blocks `quitAndInstall` whenever `PresentationManager.getState().isLive` is true.
+- **UI & Preferences (`Settings > Application Updates`)**: `ApplicationUpdatesPanel.tsx` and a non-obtrusive update banner in `App.tsx` display current/new versions, release date, **What's New** release notes, download progress (bytes, %, speed), **Restart & Update** (flushing pending song/presentation/deck saves first), and preferences (`autoCheck: true`, `autoDownload: false`, `autoInstall: false`) persisted in `SettingsManager`.
+- **Target Handling & Large Bundled Resources**: Windows NSIS supports blockmap differential updates (`latest.yml` + `.blockmap`). Windows Portable detects `PORTABLE_EXECUTABLE_FILE`/`DIR` and opens the GitHub Release page for manual replacement without touching portable `userData`. macOS `DMG` + `ZIP` updates require Apple Developer signing (`MAC_CSC_LINK`) and notarization secrets in CI. Bundled LibreOffice/Poppler converters under `extraResources` remain stable across releases unless explicitly updated.
+- **Diagnostics Integration**: `DiagnosticsManager` includes `rc4-update-health` (read-only metadata/config/failure check without downloading or installing).
+- **Windows GitHub Actions Workflow (`.github/workflows/windows-release.yml`)**:
+  - Coexists with `.github/workflows/build-macos.yml` and `.github/workflows/release.yml` without modifying macOS workflows.
+  - `verify-windows` (`workflow_dispatch` and `v*.*.*` tags, `contents: read`): installs via `npm ci` (Node 22), validates `v<version>` tag matches `package.json` version, stages/verifies Windows LibreOffice + Poppler converters and `THIRD_PARTY_NOTICES.md`, runs `typecheck`/`lint`/`build`, packages `SELAH-Setup-${version}.exe`, `SELAH-Setup-${version}.exe.blockmap`, `SELAH-Portable-${version}.exe`, and `latest.yml` (`--publish never`), and uploads GitHub Actions artifacts.
+  - `release-windows` (`v*.*.*` tag push only, `contents: write`): requires `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` secrets (preserving `verifyUpdateCodeSignature: true`) and publishes to the shared GitHub **draft** release via `GITHUB_TOKEN` (`--publish always`).

@@ -10,7 +10,12 @@ import type {
   DeckImportResult,
   DeckTransferProgress,
   DeleteSongResult,
+  DiagnosticCategory,
+  DiagnosticProgress,
+  DiagnosticSnapshot,
+  DiagnosticStatus,
   DisplayInfo,
+  ExternalDisplayPatternResult,
   ImportMediaResult,
   ImportedPresentationMeta,
   LibraryArchivePreview,
@@ -43,7 +48,9 @@ import type {
   StageDisplaySyncPayload,
   StartPresentationPayload,
   ThemeCatalogSnapshot,
-  UpdatePresentationMetaPatch
+  UpdateActionResult,
+  UpdatePresentationMetaPatch,
+  UpdateStateSnapshot
 } from './types'
 
 export const IPC_CHANNELS = {
@@ -114,7 +121,22 @@ export const IPC_CHANNELS = {
   BIBLE_LOOKUP_REFERENCE: 'bible:lookup-reference',
   BIBLE_SEARCH_KEYWORDS: 'bible:search-keywords',
   DEBUG_GET_SNAPSHOT: 'debug:get-snapshot',
-  DEBUG_CLEAR: 'debug:clear'
+  DEBUG_CLEAR: 'debug:clear',
+  DIAGNOSTICS_GET_SNAPSHOT: 'diagnostics:get-snapshot',
+  DIAGNOSTICS_RUN: 'diagnostics:run',
+  DIAGNOSTICS_CANCEL: 'diagnostics:cancel',
+  DIAGNOSTICS_PROGRESS: 'diagnostics:progress',
+  DIAGNOSTICS_RECORD_MANUAL: 'diagnostics:record-manual',
+  DIAGNOSTICS_CLEAR_HISTORY: 'diagnostics:clear-history',
+  DIAGNOSTICS_OPEN_DISPLAY_TEST: 'diagnostics:open-display-test',
+  DIAGNOSTICS_CLOSE_DISPLAY_TEST: 'diagnostics:close-display-test',
+  UPDATES_GET_STATE: 'updates:get-state',
+  UPDATES_CHECK: 'updates:check',
+  UPDATES_DOWNLOAD: 'updates:download',
+  UPDATES_INSTALL: 'updates:install',
+  UPDATES_DISMISS: 'updates:dismiss',
+  UPDATES_OPEN_RELEASE_PAGE: 'updates:open-release-page',
+  UPDATES_STATE_CHANGED: 'updates:state-changed'
 } as const
 
 export interface PresentationApi {
@@ -199,4 +221,27 @@ export interface PresentationApi {
   ) => Promise<BibleSearchHit[]>
   getDebugSnapshot?: () => Promise<MainDebugSnapshot>
   clearDebugEvents?: () => Promise<void>
+  getDiagnosticSnapshot: () => Promise<DiagnosticSnapshot>
+  runDiagnostics: (params: {
+    scope: 'all-safe' | DiagnosticCategory | 'single'
+    testId?: string
+  }) => Promise<DiagnosticSnapshot>
+  cancelDiagnostics: () => Promise<void>
+  onDiagnosticProgress: (callback: (progress: DiagnosticProgress) => void) => () => void
+  recordManualDiagnosticResult: (params: {
+    testId: string
+    status: Extract<DiagnosticStatus, 'PASS' | 'FAIL' | 'NOT TESTED'>
+    actualBehavior: string
+    errorDetails?: string | null
+  }) => Promise<DiagnosticSnapshot>
+  clearDiagnosticHistory: () => Promise<DiagnosticSnapshot>
+  openExternalDisplayTest: (displayId: number) => Promise<ExternalDisplayPatternResult>
+  closeExternalDisplayTest: () => Promise<void>
+  getUpdateState: () => Promise<UpdateStateSnapshot>
+  checkForUpdates: () => Promise<UpdateActionResult>
+  downloadUpdate: () => Promise<UpdateActionResult>
+  installUpdate: () => Promise<UpdateActionResult>
+  dismissUpdateNotification: (version: string) => Promise<UpdateStateSnapshot>
+  openUpdateReleasePage: () => Promise<void>
+  onUpdateStateChanged: (callback: (state: UpdateStateSnapshot) => void) => () => void
 }

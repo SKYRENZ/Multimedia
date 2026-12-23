@@ -1,0 +1,596 @@
+import { useEffect, useMemo, useState } from 'react'
+import type {
+  DiagnosticCategory,
+  DiagnosticProgress,
+  DiagnosticSession,
+  DiagnosticSnapshot,
+  DiagnosticStatus,
+  DiagnosticTestResult,
+  DisplayInfo
+} from '@shared/types'
+
+const CATEGORY_META: { id: DiagnosticCategory; label: string; subtitle: string }[] = [
+  {
+    id: 'rc1',
+    label: 'RC.1 Data & Storage',
+    subtitle: 'Persistence, backups, corruption protection'
+  },
+  {
+    id: 'rc2',
+    label: 'RC.2 Display & Presentation',
+    subtitle: 'Monitors, live isolation, stage display'
+  },
+  {
+    id: 'rc3',
+    label: 'RC.3 Media & Migration',
+    subtitle: 'Formats, streaming, cache, .selah/.selahdeck'
+  },
+  {
+    id: 'rc4',
+    label: 'RC.4 Packaging & Offline',
+    subtitle: 'Environment, resources, PPTX, offline readiness'
+  }
+]
+
+function statusBadgeClass(status: DiagnosticStatus): string {
+  switch (status) {
+    case 'PASS':
+      return 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+    case 'FAIL':
+      return 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+    case 'WARNING':
+      return 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+    case 'BLOCKED':
+      return 'border-orange-500/40 bg-orange-500/15 text-orange-300'
+    case 'RUNNING':
+      return 'border-sky-500/40 bg-sky-500/15 text-sky-300'
+    default:
+      return 'border-zinc-700 bg-zinc-800/80 text-zinc-400'
+  }
+}
+
+function summarizeCategory(
+  results: DiagnosticTestResult[],
+  category: DiagnosticCategory
+): {
+  total: number
+  passed: number
+  failed: number
+  warnings: number
+  blocked: number
+  notTested: number
+} {
+  const items = results.filter((r) => r.category === category)
+  return {
+    total: items.length,
+    passed: items.filter((r) => r.status === 'PASS').length,
+    failed: items.filter((r) => r.status === 'FAIL').length,
+    warnings: items.filter((r) => r.status === 'WARNING').length,
+    blocked: items.filter((r) => r.status === 'BLOCKED').length,
+    notTested: items.filter((r) => r.status === 'NOT TESTED').length
+  }
+}
+
+function buildFullReport(snapshot: DiagnosticSnapshot, session: DiagnosticSession | null): string {
+  const env = snapshot.environment
+  const results = session?.results ?? []
+  const lines: string[] = [
+    'STAGEPRESENTER RELIABILITY REPORT',
+    '',
+    'Application: StagePresenter (SELAH)',
+    `Version: ${session?.appVersion ?? env.appVersion}`,
+    `Platform: ${session?.platform ?? env.platform} (${session?.arch ?? env.arch})`,
+    `Environment: ${session?.environment ?? (env.isPackaged ? 'packaged' : 'development')}`,
+    `Generated: ${new Date(session?.completedAt ?? Date.now()).toISOString()}`,
+    ''
+  ]
+
+  const headings: Record<DiagnosticCategory, string> = {
+    rc1: '=== RC.1 DATA & STORAGE ===',
+    rc2: '=== RC.2 DISPLAY & PRESENTATION ===',
+    rc3: '=== RC.3 MEDIA & MIGRATION ===',
+    rc4: '=== RC.4 PACKAGING & OFFLINE ==='
+  }
+
+  for (const cat of CATEGORY_META) {
+    const sum = summarizeCategory(results, cat.id)
+    lines.push(headings[cat.id], '')
+    lines.push(`Tests: ${sum.total}`)
+    lines.push(`Passed: ${sum.passed}`)
+    lines.push(`Failed: ${sum.failed}`)
+    lines.push(`Warnings: ${sum.warnings}`)
+    lines.push(`Not Tested: ${sum.notTested}`, '')
+    lines.push('Individual Test Details:')
+    for (const r of results.filter((item) => item.category === cat.id)) {
+      lines.push(
+        `- [${r.status}] ${r.testId} (${r.name}) | Method: ${r.testMethod} | ${r.durationMs}ms`
+      )
+      lines.push(`  Expected: ${r.expectedBehavior}`)
+      lines.push(`  Actual: ${r.actualBehavior}`)
+      if (r.errorDetails) lines.push(`  Error: ${r.errorDetails}`)
+    }
+    lines.push('')
+  }
+
+  const failures = results.filter((r) => r.status === 'FAIL')
+  lines.push('=== CONFIRMED FAILURES ===', '')
+  if (failures.length === 0) {
+    lines.push('None', '')
+  } else {
+    for (const f of failures) {
+      lines.push(`Test ID: ${f.testId}`)
+      lines.push(`Expected: ${f.expectedBehavior}`)
+      lines.push(`Actual: ${f.actualBehavior}`)
+      lines.push(`Error: ${f.errorDetails ?? 'N/A'}`)
+      lines.push(`Failure Stage: ${f.failureStage ?? 'N/A'}`)
+      lines.push(`Suggested Fix: ${f.suggestedResolution ?? 'N/A'}`, '')
+    }
+  }
+
+  const pending = results.filter((r) => r.status === 'NOT TESTED' || r.status === 'WARNING')
+  lines.push('=== MANUAL VERIFICATION ===', '')
+  lines.push(`Pending Tests: ${pending.map((p) => p.testId).join(', ') || 'None'}`)
+  lines.push(
+    'Required Actions: Run External Display Test, confirm offline operation, and verify packaged executable.'
+  )
+  lines.push(
+    `Results: ${
+      results
+        .filter((r) => r.testMethod === 'Manually confirmed')
+        .map((r) => `${r.testId}=${r.status}`)
+        .join(', ') || 'None recorded'
+    }`,
+    ''
+  )
+
+  const overall =
+    failures.length > 0 ? 'FAIL' : pending.length > 0 || results.length === 0 ? 'PARTIAL' : 'PASS'
+  lines.push('=== OVERALL STATUS ===', '', overall, '', 'END OF REPORT')
+  return lines.join('\n')
+}
+
+interface SystemDiagnosticsPanelProps {
+  displays: DisplayInfo[]
+  selectedDisplayId: number | null
+  isLive: boolean
+}
+
+export function SystemDiagnosticsPanel({
+  displays,
+  selectedDisplayId,
+  isLive
+}: SystemDiagnosticsPanelProps): React.JSX.Element {
+  const [snapshot, setSnapshot] = useState<DiagnosticSnapshot | null>(null)
+  const [progress, setProgress] = useState<DiagnosticProgress | null>(null)
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null)
+  const [expandedTestId, setExpandedTestId] = useState<string | null>(null)
+  const [showHistory, setShowHistory] = useState(false)
+  const [copiedNotice, setCopiedNotice] = useState(false)
+  const [displayTestActive, setDisplayTestActive] = useState(false)
+  const [displayTestError, setDisplayTestError] = useState<string | null>(null)
+  const [targetDisplayId, setTargetDisplayId] = useState<number | null>(selectedDisplayId)
+
+  const effectiveTargetDisplayId = targetDisplayId ?? selectedDisplayId ?? displays[0]?.id ?? null
+
+  useEffect(() => {
+    let active = true
+    void window.api.getDiagnosticSnapshot().then((snap) => {
+      if (!active) return
+      setSnapshot(snap)
+      if (snap.latestSession) {
+        setSelectedSessionId((prev) => prev ?? snap.latestSession!.id)
+      }
+    })
+    const unsub = window.api.onDiagnosticProgress((prog) => {
+      setProgress(prog.running ? prog : null)
+    })
+    return () => {
+      active = false
+      unsub()
+    }
+  }, [])
+
+  const activeSession = useMemo(() => {
+    if (!snapshot) return null
+    if (selectedSessionId) {
+      return snapshot.history.find((s) => s.id === selectedSessionId) ?? snapshot.latestSession
+    }
+    return snapshot.latestSession
+  }, [snapshot, selectedSessionId])
+
+  const resultsById = useMemo(() => {
+    const map = new Map<string, DiagnosticTestResult>()
+    for (const r of activeSession?.results ?? []) {
+      map.set(r.testId, r)
+    }
+    return map
+  }, [activeSession])
+
+  const handleRun = async (
+    scope: 'all-safe' | DiagnosticCategory | 'single',
+    testId?: string
+  ): Promise<void> => {
+    const next = await window.api.runDiagnostics({ scope, testId })
+    setSnapshot(next)
+    if (next.latestSession) {
+      setSelectedSessionId(next.latestSession.id)
+    }
+  }
+
+  const handleCancel = async (): Promise<void> => {
+    await window.api.cancelDiagnostics()
+  }
+
+  const handleStartDisplayTest = async (): Promise<void> => {
+    setDisplayTestError(null)
+    if (effectiveTargetDisplayId === null) {
+      setDisplayTestError('Select a monitor to test.')
+      return
+    }
+    const res = await window.api.openExternalDisplayTest(effectiveTargetDisplayId)
+    if (!res.ok) {
+      setDisplayTestError(res.error ?? 'Failed to open external display test pattern.')
+      return
+    }
+    setDisplayTestActive(true)
+  }
+
+  const handleConfirmDisplayTest = async (
+    status: 'PASS' | 'FAIL' | 'NOT TESTED'
+  ): Promise<void> => {
+    await window.api.closeExternalDisplayTest()
+    setDisplayTestActive(false)
+    const next = await window.api.recordManualDiagnosticResult({
+      testId: 'rc2-external-display-pattern',
+      status,
+      actualBehavior:
+        status === 'PASS'
+          ? 'Operator confirmed test pattern displayed cleanly on external monitor.'
+          : status === 'FAIL'
+            ? 'Operator reported external display test pattern failed or was misaligned.'
+            : 'Operator skipped external display visual confirmation.'
+    })
+    setSnapshot(next)
+    if (next.latestSession) setSelectedSessionId(next.latestSession.id)
+  }
+
+  const handleConfirmOffline = async (status: 'PASS' | 'FAIL' | 'NOT TESTED'): Promise<void> => {
+    const next = await window.api.recordManualDiagnosticResult({
+      testId: 'rc4-offline-manual-checklist',
+      status,
+      actualBehavior:
+        status === 'PASS'
+          ? 'Operator confirmed StagePresenter continues operating offline without internet.'
+          : status === 'FAIL'
+            ? 'Operator reported an issue while operating offline.'
+            : 'Operator skipped offline confirmation.'
+    })
+    setSnapshot(next)
+    if (next.latestSession) setSelectedSessionId(next.latestSession.id)
+  }
+
+  const handleCopyReport = async (): Promise<void> => {
+    if (!snapshot) return
+    const text = buildFullReport(snapshot, activeSession)
+    await navigator.clipboard.writeText(text)
+    setCopiedNotice(true)
+    setTimeout(() => setCopiedNotice(false), 2000)
+  }
+
+  if (!snapshot) {
+    return <div className="py-8 text-center text-xs text-zinc-400">Loading diagnostics...</div>
+  }
+
+  const isRunning = snapshot.isRunning || Boolean(progress?.running)
+
+  return (
+    <div className="space-y-4">
+      {/* Header Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950/70 p-3">
+        <div>
+          <div className="text-xs font-semibold text-zinc-100">SYSTEM DIAGNOSTICS</div>
+          <div className="text-[11px] text-zinc-400">
+            v{snapshot.environment.appVersion} · {snapshot.environment.platform} (
+            {snapshot.environment.arch}) ·{' '}
+            {snapshot.environment.isPackaged ? 'Packaged' : 'Development'}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={isRunning}
+            onClick={() => void handleRun('all-safe')}
+            className="cursor-pointer rounded bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isRunning ? 'Running...' : 'Run All Safe Tests'}
+          </button>
+          {isRunning && (
+            <button
+              type="button"
+              onClick={() => void handleCancel()}
+              className="cursor-pointer rounded border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-200 hover:bg-rose-500/20"
+            >
+              Cancel
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleCopyReport()}
+            className="cursor-pointer rounded border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-zinc-700"
+          >
+            {copiedNotice ? 'Copied!' : 'Copy Full Report'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowHistory((v) => !v)}
+            className="cursor-pointer rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800"
+          >
+            {showHistory
+              ? 'Hide Previous Results'
+              : `View Previous Results (${snapshot.history.length})`}
+          </button>
+        </div>
+      </div>
+
+      {progress && (
+        <div className="rounded-md border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
+          Running ({progress.completed}/{progress.total}): {progress.currentTestName ?? '...'}
+        </div>
+      )}
+
+      {/* History Drawer */}
+      {showHistory && (
+        <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-3">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+              Diagnostic History (userData/diagnostics/results.json)
+            </span>
+            {snapshot.history.length > 0 && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const next = await window.api.clearDiagnosticHistory()
+                  setSnapshot(next)
+                  setSelectedSessionId(null)
+                }}
+                className="cursor-pointer text-[11px] text-rose-300 hover:underline"
+              >
+                Clear History
+              </button>
+            )}
+          </div>
+          {snapshot.history.length === 0 ? (
+            <p className="text-xs text-zinc-500">No recorded diagnostic sessions yet.</p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {snapshot.history.map((s) => {
+                const fails = s.results.filter((r) => r.status === 'FAIL').length
+                const passes = s.results.filter((r) => r.status === 'PASS').length
+                const selected = activeSession?.id === s.id
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setSelectedSessionId(s.id)}
+                    className={`cursor-pointer rounded border px-2 py-1 text-[11px] ${
+                      selected
+                        ? 'border-sky-500 bg-sky-500/15 text-sky-200'
+                        : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+                    }`}
+                  >
+                    {new Date(s.completedAt).toLocaleTimeString()} · {passes}P / {fails}F (
+                    {s.environment})
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* External Display Interactive Test Card */}
+      <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-xs font-semibold text-zinc-200">External Display Test</div>
+            <div className="text-[11px] text-zinc-400">
+              Requires explicit operator action. Blocked while a presentation is Live.
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <select
+              value={effectiveTargetDisplayId ?? ''}
+              onChange={(e) => setTargetDisplayId(e.target.value ? Number(e.target.value) : null)}
+              className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-200"
+            >
+              {displays.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.label} ({d.bounds.width}×{d.bounds.height}
+                  {d.isPrimary ? ', Primary' : ''})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={isLive || displayTestActive}
+              onClick={() => void handleStartDisplayTest()}
+              className="cursor-pointer rounded border border-sky-500/40 bg-sky-500/15 px-3 py-1 text-xs font-medium text-sky-200 hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Test External Display
+            </button>
+          </div>
+        </div>
+        {isLive && (
+          <p className="mt-2 text-[11px] text-amber-300">
+            Live presentation is active — External Display Test is disabled to protect output.
+          </p>
+        )}
+        {displayTestError && <p className="mt-2 text-[11px] text-rose-300">{displayTestError}</p>}
+        {displayTestActive && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-xs">
+            <span className="text-emerald-200">
+              Is the test pattern correctly displayed on your external monitor?
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => void handleConfirmDisplayTest('PASS')}
+                className="cursor-pointer rounded bg-emerald-600 px-2.5 py-1 text-white hover:bg-emerald-500"
+              >
+                YES (PASS)
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmDisplayTest('FAIL')}
+                className="cursor-pointer rounded bg-rose-600 px-2.5 py-1 text-white hover:bg-rose-500"
+              >
+                NO (FAIL)
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmDisplayTest('NOT TESTED')}
+                className="cursor-pointer rounded border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-zinc-200"
+              >
+                SKIP
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Category Sections */}
+      {CATEGORY_META.map((cat) => {
+        const defs = snapshot.definitions.filter((d) => d.category === cat.id)
+        const catResults = activeSession?.results ?? []
+        const sum = summarizeCategory(catResults, cat.id)
+
+        return (
+          <div key={cat.id} className="rounded-lg border border-zinc-800 bg-zinc-950/50 p-3">
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-semibold text-zinc-100">{cat.label}</h3>
+                <p className="text-[11px] text-zinc-400">{cat.subtitle}</p>
+              </div>
+              <div className="flex items-center gap-2 text-[11px]">
+                <span className="text-emerald-300">{sum.passed} Pass</span>
+                <span className="text-rose-300">{sum.failed} Fail</span>
+                <span className="text-amber-300">{sum.warnings} Warn</span>
+                <span className="text-zinc-400">{sum.notTested} Untested</span>
+                <button
+                  type="button"
+                  disabled={isRunning}
+                  onClick={() => void handleRun(cat.id)}
+                  className="cursor-pointer rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-xs text-zinc-200 hover:bg-zinc-700 disabled:opacity-50"
+                >
+                  Run Category
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              {defs.map((def) => {
+                const res = resultsById.get(def.id)
+                const status: DiagnosticStatus =
+                  progress?.currentTestId === def.id ? 'RUNNING' : (res?.status ?? 'NOT TESTED')
+                const isExpanded = expandedTestId === def.id
+
+                return (
+                  <div key={def.id} className="rounded border border-zinc-800/80 bg-zinc-900/60">
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-2 text-xs">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${statusBadgeClass(status)}`}
+                          >
+                            {status}
+                          </span>
+                          <span className="truncate font-medium text-zinc-200">{def.name}</span>
+                          {res && (
+                            <span className="text-[10px] text-zinc-500">
+                              {res.testMethod} · {res.durationMs}ms
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {def.id === 'rc4-offline-manual-checklist' && (
+                          <div className="flex gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void handleConfirmOffline('PASS')}
+                              className="cursor-pointer rounded bg-emerald-600/80 px-1.5 py-0.5 text-[10px] text-white"
+                            >
+                              Confirm Offline OK
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleConfirmOffline('FAIL')}
+                              className="cursor-pointer rounded bg-rose-600/80 px-1.5 py-0.5 text-[10px] text-white"
+                            >
+                              Fail
+                            </button>
+                          </div>
+                        )}
+                        {!def.isInteractive && (
+                          <button
+                            type="button"
+                            disabled={isRunning}
+                            onClick={() => void handleRun('single', def.id)}
+                            className="cursor-pointer rounded border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+                          >
+                            Run
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setExpandedTestId(isExpanded ? null : def.id)}
+                          className="cursor-pointer rounded border border-zinc-800 px-2 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                        >
+                          {isExpanded ? 'Hide' : 'Details'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="space-y-1 border-t border-zinc-800/80 bg-zinc-950/60 px-3 py-2 text-[11px] text-zinc-300">
+                        <div>
+                          <span className="text-zinc-500">Description: </span>
+                          {def.description}
+                        </div>
+                        <div>
+                          <span className="text-zinc-500">Expected: </span>
+                          {def.expectedBehavior}
+                        </div>
+                        <div>
+                          <span className="text-zinc-500">Actual: </span>
+                          {res?.actualBehavior ?? 'Not yet executed.'}
+                        </div>
+                        {res?.failureStage && (
+                          <div className="text-rose-300">Failure Stage: {res.failureStage}</div>
+                        )}
+                        {res?.errorDetails && (
+                          <div className="text-rose-300">Error: {res.errorDetails}</div>
+                        )}
+                        {res?.suggestedResolution && (
+                          <div className="text-amber-300">
+                            Suggested Action: {res.suggestedResolution}
+                          </div>
+                        )}
+                        {def.id === 'rc4-offline-manual-checklist' && (
+                          <div className="text-zinc-400">
+                            Disconnect your internet connection first, verify Bible, Songs, Media,
+                            and Presentations work offline, then click Confirm Offline OK.
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}

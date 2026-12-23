@@ -371,10 +371,10 @@ export function TopToolbar({
         <button
           type="button"
           onClick={onOpenShortcuts}
-          title="Keyboard Shortcuts & Output Settings"
+          title="Settings, Shortcuts & System Diagnostics"
           className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
         >
-          Keys
+          Settings
         </button>
 
         <button

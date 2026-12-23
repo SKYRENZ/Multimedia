@@ -1,6 +1,6 @@
 import { app } from 'electron'
 import { randomUUID } from 'crypto'
-import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'fs/promises'
+import { copyFile, mkdir, readFile, rename, rm, stat, unlink, writeFile } from 'fs/promises'
 import { join } from 'path'
 import {
   DEFAULT_PRESENTATION_CATEGORIES,
@@ -22,6 +22,23 @@ interface LibraryCatalogFile {
   schemaVersion: number
   categories: string[]
   presentations: SavedPresentationMeta[]
+}
+
+async function atomicWriteBuffer(targetPath: string, data: string | Buffer): Promise<void> {
+  const tmpPath = `${targetPath}.tmp`
+  await writeFile(tmpPath, data)
+  try {
+    await rename(tmpPath, targetPath)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code
+    if (code === 'EPERM' || code === 'EBUSY') {
+      await writeFile(targetPath, data)
+      await unlink(tmpPath).catch(() => undefined)
+    } else {
+      await unlink(tmpPath).catch(() => undefined)
+      throw error
+    }
+  }
 }
 
 function isSafePresentationId(id: string): boolean {
@@ -99,11 +116,15 @@ export class PresentationLibraryManager {
   private writeQueue: Promise<void> = Promise.resolve()
   private initialized = false
 
-  public async initialize(): Promise<void> {
+  public async initialize(userDataDirOverride?: string): Promise<void> {
     if (this.initialized) return
     this.initialized = true
 
-    this.libraryDir = join(app.getPath('userData'), 'presentations', 'library')
+    this.libraryDir = join(
+      userDataDirOverride ?? app.getPath('userData'),
+      'presentations',
+      'library'
+    )
     this.decksDir = join(this.libraryDir, 'decks')
     this.catalogPath = join(this.libraryDir, 'catalog.json')
     this.backupPath = join(this.libraryDir, 'catalog.bak.json')
@@ -211,9 +232,7 @@ export class PresentationLibraryManager {
         if (base64) {
           const thumbBuf = Buffer.from(base64, 'base64')
           const thumbPath = join(deckDir, 'thumbnail.png')
-          const thumbTmp = `${thumbPath}.tmp`
-          await writeFile(thumbTmp, thumbBuf)
-          await rename(thumbTmp, thumbPath)
+          await atomicWriteBuffer(thumbPath, thumbBuf)
           hasThumbnail = true
         }
       }
@@ -241,9 +260,7 @@ export class PresentationLibraryManager {
       }
 
       const deckPath = join(deckDir, 'presentation.json')
-      const deckTmp = `${deckPath}.tmp`
-      await writeFile(deckTmp, JSON.stringify(record, null, 2), 'utf-8')
-      await rename(deckTmp, deckPath)
+      await atomicWriteBuffer(deckPath, Buffer.from(JSON.stringify(record, null, 2), 'utf-8'))
 
       const prevPresentations = [...this.presentations]
       const prevCategories = [...this.categories]
@@ -260,6 +277,9 @@ export class PresentationLibraryManager {
       } catch {
         this.presentations = prevPresentations
         this.categories = prevCategories
+        if (!existing) {
+          await rm(deckDir, { recursive: true, force: true }).catch(() => undefined)
+        }
         return { ok: false, error: 'Failed to update presentation library catalog.' }
       }
 
@@ -364,9 +384,7 @@ export class PresentationLibraryManager {
       }
 
       const deckPath = join(deckDir, 'presentation.json')
-      const deckTmp = `${deckPath}.tmp`
-      await writeFile(deckTmp, JSON.stringify(copyRecord, null, 2), 'utf-8')
-      await rename(deckTmp, deckPath)
+      await atomicWriteBuffer(deckPath, Buffer.from(JSON.stringify(copyRecord, null, 2), 'utf-8'))
 
       const prevPresentations = [...this.presentations]
       this.presentations = [copyMeta, ...this.presentations]
@@ -530,8 +548,6 @@ export class PresentationLibraryManager {
       categories: this.categories,
       presentations: this.presentations
     }
-    const tmpPath = `${this.catalogPath}.tmp`
-    await writeFile(tmpPath, JSON.stringify(payload, null, 2), 'utf-8')
 
     try {
       await stat(this.catalogPath)
@@ -541,7 +557,10 @@ export class PresentationLibraryManager {
       // No existing catalog yet
     }
 
-    await rename(tmpPath, this.catalogPath)
+    await atomicWriteBuffer(
+      this.catalogPath,
+      Buffer.from(JSON.stringify(payload, null, 2), 'utf-8')
+    )
   }
 
   private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {

@@ -38,7 +38,8 @@ interface PresentationLibraryStoreState {
   }) => Promise<PresentationLibraryActionResult>
   saveCurrentPresentation: (
     slides: Slide[],
-    presentationStyle?: SlideStyle
+    presentationStyle?: SlideStyle,
+    skipThumbnail?: boolean
   ) => Promise<PresentationLibraryActionResult>
   saveAsPresentation: (params: {
     name: string
@@ -154,7 +155,7 @@ export const usePresentationLibraryStore = create<PresentationLibraryStoreState>
     return result
   },
 
-  saveCurrentPresentation: async (slides, presentationStyle) => {
+  saveCurrentPresentation: async (slides, presentationStyle, skipThumbnail = false) => {
     const active = get().activePresentationMeta
     if (!active) {
       return { ok: false, error: 'No saved presentation is currently active.' }
@@ -164,7 +165,7 @@ export const usePresentationLibraryStore = create<PresentationLibraryStoreState>
       autosaveTimer = null
     }
     set({ saveStatus: 'saving', saveError: null })
-    const thumbnailDataUrl = await generateSlideThumbnailDataUrl(slides[0])
+    const thumbnailDataUrl = skipThumbnail ? null : await generateSlideThumbnailDataUrl(slides[0])
     const result = await window.api.savePresentationToLibrary({
       id: active.id,
       name: active.name,
@@ -287,7 +288,7 @@ export const usePresentationLibraryStore = create<PresentationLibraryStoreState>
     }
     const state = get()
     if (state.activePresentationId && state.isDirty && state.status === 'ready') {
-      await state.saveCurrentPresentation(slides, presentationStyle)
+      await state.saveCurrentPresentation(slides, presentationStyle, true)
     }
   }
 }))

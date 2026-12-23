@@ -314,8 +314,11 @@ export class MediaManager {
   private legacyAssetsDir = ''
   private legacyThumbsDir = ''
   private catalogPath = ''
+  private backupPath = ''
   private assets: MediaAsset[] = []
   private collections: MediaCollection[] = []
+  private writeBlocked = false
+  private writeQueue: Promise<void> = Promise.resolve()
   private stagingMap = new Map<string, StagingEntry>()
   private pendingVideoThumbs = new Map<string, Promise<Buffer | null>>()
   private probeWindow: BrowserWindow | null = null
@@ -348,26 +351,29 @@ export class MediaManager {
     ])
   }
 
-  public async initialize(): Promise<void> {
+  public async initialize(userDataDirOverride?: string, registerProtocol = true): Promise<void> {
     if (this.initialized) return
     this.initialized = true
 
-    this.baseDir = join(app.getPath('userData'), 'media')
+    this.baseDir = join(userDataDirOverride ?? app.getPath('userData'), 'media')
     this.imagesDir = join(this.baseDir, 'images')
     this.videosDir = join(this.baseDir, 'videos')
     this.thumbnailsDir = join(this.baseDir, 'thumbnails')
     this.legacyAssetsDir = join(this.baseDir, 'assets')
     this.legacyThumbsDir = join(this.baseDir, 'thumbs')
     this.catalogPath = join(this.baseDir, 'catalog.json')
+    this.backupPath = join(this.baseDir, 'catalog.bak.json')
 
     await this.ensureDirectories()
     await this.loadAndMigrateCatalog()
     await this.migrateLegacyDirectories()
     await this.refreshStorageStats()
 
-    protocol.handle('stage-media', async (request) => {
-      return this.handleMediaRequest(request)
-    })
+    if (registerProtocol) {
+      protocol.handle('stage-media', async (request) => {
+        return this.handleMediaRequest(request)
+      })
+    }
   }
 
   public setPptxResolver(
@@ -939,7 +945,12 @@ export class MediaManager {
     assets: MediaAsset[]
     collections: MediaCollection[]
   }): Promise<MediaCatalogSnapshot> {
+    const prevAssets = [...this.assets]
+    const prevCollections = [...this.collections]
+    const prevWriteBlocked = this.writeBlocked
+
     if (params.mode === 'replace') {
+      this.writeBlocked = false
       this.assets = params.assets
       this.collections = params.collections
     } else {
@@ -965,7 +976,15 @@ export class MediaManager {
         }
       }
     }
-    await this.saveCatalog()
+
+    try {
+      await this.saveCatalog()
+    } catch (error) {
+      this.assets = prevAssets
+      this.collections = prevCollections
+      this.writeBlocked = prevWriteBlocked
+      throw error
+    }
     await this.refreshStorageStats()
     return this.getCatalog()
   }
@@ -1401,7 +1420,25 @@ export class MediaManager {
     }
   }
 
+  private applyV2Catalog(parsed: unknown): boolean {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false
+    const obj = parsed as Partial<CatalogFileV2>
+    if (!Array.isArray(obj.assets) && !Array.isArray(obj.collections)) return false
+    const rawCollections = Array.isArray(obj.collections) ? obj.collections : []
+    this.collections = rawCollections.filter(
+      (c): c is MediaCollection =>
+        Boolean(c) && typeof c.id === 'string' && typeof c.name === 'string'
+    )
+    const validColIds = new Set(this.collections.map((c) => c.id))
+    const rawAssets = Array.isArray(obj.assets) ? obj.assets : []
+    this.assets = rawAssets
+      .map((a) => sanitizeV2Asset(a, validColIds))
+      .filter((a): a is MediaAsset => a !== null)
+    return true
+  }
+
   private async loadAndMigrateCatalog(): Promise<void> {
+    let primaryErr: unknown = null
     try {
       const rawText = await readFile(this.catalogPath, 'utf-8')
       const parsed = JSON.parse(rawText)
@@ -1419,49 +1456,87 @@ export class MediaManager {
           )
           .filter((a): a is MediaAsset => a !== null)
 
+        this.writeBlocked = false
         await this.saveCatalog()
         return
       }
 
-      if (parsed && typeof parsed === 'object') {
-        const obj = parsed as Partial<CatalogFileV2>
-        const rawCollections = Array.isArray(obj.collections) ? obj.collections : []
-        this.collections = rawCollections.filter(
-          (c): c is MediaCollection =>
-            Boolean(c) && typeof c.id === 'string' && typeof c.name === 'string'
-        )
-        const validColIds = new Set(this.collections.map((c) => c.id))
-        const rawAssets = Array.isArray(obj.assets) ? obj.assets : []
-        this.assets = rawAssets
-          .map((a) => sanitizeV2Asset(a, validColIds))
-          .filter((a): a is MediaAsset => a !== null)
+      if (this.applyV2Catalog(parsed)) {
+        this.writeBlocked = false
+        return
+      }
+      primaryErr = new Error('Invalid media catalog structure')
+    } catch (error) {
+      primaryErr = error
+    }
+
+    const isMissing = (primaryErr as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
+
+    // Attempt recovery from catalog.bak.json
+    try {
+      const bakText = await readFile(this.backupPath, 'utf-8')
+      const bakParsed = JSON.parse(bakText)
+      if (this.applyV2Catalog(bakParsed)) {
+        this.writeBlocked = false
+        return
       }
     } catch {
-      this.assets = []
-      this.collections = []
+      // No valid backup available
     }
+
+    this.assets = []
+    this.collections = []
+    // Only allow writes if catalog.json genuinely does not exist yet;
+    // preserve corrupted/unreadable catalog.json on disk without overwriting.
+    this.writeBlocked = !isMissing
+  }
+
+  private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.writeQueue.then(task, task)
+    this.writeQueue = run.then(
+      () => undefined,
+      () => undefined
+    )
+    return run
   }
 
   private async saveCatalog(): Promise<void> {
-    const payload: CatalogFileV2 = {
-      version: 2,
-      assets: this.assets,
-      collections: this.collections
-    }
-    const serialized = JSON.stringify(payload, null, 2)
-    const tempPath = `${this.catalogPath}.tmp`
-    await writeFile(tempPath, serialized, 'utf-8')
-    try {
-      await rename(tempPath, this.catalogPath)
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException | undefined)?.code
-      if (code === 'EPERM' || code === 'EBUSY') {
-        await writeFile(this.catalogPath, serialized, 'utf-8')
-        await unlink(tempPath).catch(() => undefined)
-      } else {
-        await unlink(tempPath).catch(() => undefined)
-        throw error
+    return this.enqueueWrite(async () => {
+      if (this.writeBlocked) {
+        throw new Error(
+          'Media catalog failed to load safely. Writes are blocked to protect existing catalog.json.'
+        )
       }
-    }
+
+      try {
+        const st = await stat(this.catalogPath)
+        if (st.isFile() && st.size > 0) {
+          await copyFile(this.catalogPath, this.backupPath)
+        }
+      } catch {
+        // First save
+      }
+
+      const payload: CatalogFileV2 = {
+        version: 2,
+        assets: this.assets,
+        collections: this.collections
+      }
+      const serialized = JSON.stringify(payload, null, 2)
+      const tempPath = `${this.catalogPath}.tmp`
+      await writeFile(tempPath, serialized, 'utf-8')
+      try {
+        await rename(tempPath, this.catalogPath)
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException | undefined)?.code
+        if (code === 'EPERM' || code === 'EBUSY') {
+          await writeFile(this.catalogPath, serialized, 'utf-8')
+          await unlink(tempPath).catch(() => undefined)
+        } else {
+          await unlink(tempPath).catch(() => undefined)
+          throw error
+        }
+      }
+    })
   }
 }

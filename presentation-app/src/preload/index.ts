@@ -3,6 +3,9 @@ import { IPC_CHANNELS, type PresentationApi } from '../shared/ipc'
 import type {
   AppSettings,
   DeckTransferProgress,
+  DiagnosticCategory,
+  DiagnosticProgress,
+  DiagnosticStatus,
   DisplayInfo,
   LibraryImportMode,
   LibraryTransferProgress,
@@ -17,7 +20,8 @@ import type {
   StageDisplayState,
   StageDisplaySyncPayload,
   StartPresentationPayload,
-  UpdatePresentationMetaPatch
+  UpdatePresentationMetaPatch,
+  UpdateStateSnapshot
 } from '../shared/types'
 
 const api: PresentationApi = {
@@ -240,7 +244,63 @@ const api: PresentationApi = {
         getDebugSnapshot: () => ipcRenderer.invoke(IPC_CHANNELS.DEBUG_GET_SNAPSHOT),
         clearDebugEvents: () => ipcRenderer.invoke(IPC_CHANNELS.DEBUG_CLEAR)
       }
-    : {})
+    : {}),
+
+  getDiagnosticSnapshot: () => ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_GET_SNAPSHOT),
+
+  runDiagnostics: (params: {
+    scope: 'all-safe' | DiagnosticCategory | 'single'
+    testId?: string
+  }) => ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_RUN, params),
+
+  cancelDiagnostics: () => ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_CANCEL),
+
+  onDiagnosticProgress: (callback: (progress: DiagnosticProgress) => void) => {
+    const listener = (_event: IpcRendererEvent, progress: DiagnosticProgress): void => {
+      callback(progress)
+    }
+    ipcRenderer.on(IPC_CHANNELS.DIAGNOSTICS_PROGRESS, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.DIAGNOSTICS_PROGRESS, listener)
+    }
+  },
+
+  recordManualDiagnosticResult: (params: {
+    testId: string
+    status: Extract<DiagnosticStatus, 'PASS' | 'FAIL' | 'NOT TESTED'>
+    actualBehavior: string
+    errorDetails?: string | null
+  }) => ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_RECORD_MANUAL, params),
+
+  clearDiagnosticHistory: () => ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_CLEAR_HISTORY),
+
+  openExternalDisplayTest: (displayId: number) =>
+    ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_OPEN_DISPLAY_TEST, displayId),
+
+  closeExternalDisplayTest: () => ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_CLOSE_DISPLAY_TEST),
+
+  getUpdateState: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATES_GET_STATE),
+
+  checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATES_CHECK),
+
+  downloadUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATES_DOWNLOAD),
+
+  installUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATES_INSTALL),
+
+  dismissUpdateNotification: (version: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.UPDATES_DISMISS, version),
+
+  openUpdateReleasePage: () => ipcRenderer.invoke(IPC_CHANNELS.UPDATES_OPEN_RELEASE_PAGE),
+
+  onUpdateStateChanged: (callback: (state: UpdateStateSnapshot) => void) => {
+    const listener = (_event: IpcRendererEvent, state: UpdateStateSnapshot): void => {
+      callback(state)
+    }
+    ipcRenderer.on(IPC_CHANNELS.UPDATES_STATE_CHANGED, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.UPDATES_STATE_CHANGED, listener)
+    }
+  }
 }
 
 if (process.contextIsolated) {

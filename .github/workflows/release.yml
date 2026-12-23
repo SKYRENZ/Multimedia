@@ -37,6 +37,7 @@ jobs:
 
       - name: Build Windows NSIS & Portable installers
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SIGNING_CERT_LINK: ${{ secrets.WIN_CSC_LINK }}
           SIGNING_CERT_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: |
@@ -44,15 +45,21 @@ jobs:
             export CSC_LINK="$SIGNING_CERT_LINK"
             export CSC_KEY_PASSWORD="$SIGNING_CERT_PASSWORD"
           fi
-          npm run dist:win
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            npm run build && npx electron-builder --win nsis portable --publish always
+          else
+            npm run dist:win
+          fi
         shell: bash
 
-      - name: Upload Windows installers
+      - name: Upload Windows installers & update metadata
         uses: actions/upload-artifact@v4
         with:
           name: SELAH-Windows-x64
           path: |
             presentation-app/release/windows/*.exe
+            presentation-app/release/windows/*.blockmap
+            presentation-app/release/windows/*.yml
 
   build-macos:
     name: macOS (${{ matrix.arch }} DMG + ZIP)
@@ -90,6 +97,7 @@ jobs:
 
       - name: Build macOS DMG & ZIP (${{ matrix.arch }})
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SIGNING_CERT_LINK: ${{ secrets.MAC_CSC_LINK }}
           SIGNING_CERT_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
           APPLE_ID_SECRET: ${{ secrets.APPLE_ID }}
@@ -97,6 +105,10 @@ jobs:
           APPLE_TEAM_ID_SECRET: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           unset CSC_LINK CSC_KEY_PASSWORD CSC_NAME APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+          PUBLISH_FLAG="--publish never"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            PUBLISH_FLAG="--publish always"
+          fi
           if [ -n "$SIGNING_CERT_LINK" ] && [ -n "$SIGNING_CERT_PASSWORD" ]; then
             export CSC_LINK="$SIGNING_CERT_LINK"
             export CSC_KEY_PASSWORD="$SIGNING_CERT_PASSWORD"
@@ -104,19 +116,21 @@ jobs:
               export APPLE_ID="$APPLE_ID_SECRET"
               export APPLE_APP_SPECIFIC_PASSWORD="$APPLE_APP_PASSWORD_SECRET"
               export APPLE_TEAM_ID="$APPLE_TEAM_ID_SECRET"
-              npm run build && npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.notarize=true
+              npm run build && npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.notarize=true $PUBLISH_FLAG
             else
-              npm run build && npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.notarize=false
+              npm run build && npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.notarize=false $PUBLISH_FLAG
             fi
           else
             export CSC_IDENTITY_AUTO_DISCOVERY=false
-            npm run build && npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.identity=null -c.mac.notarize=false
+            npm run build && npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.identity=null -c.mac.notarize=false $PUBLISH_FLAG
           fi
 
-      - name: Upload macOS installers
+      - name: Upload macOS installers & update metadata
         uses: actions/upload-artifact@v4
         with:
           name: SELAH-macOS-${{ matrix.arch }}
           path: |
             presentation-app/release/macos/*.dmg
             presentation-app/release/macos/*.zip
+            presentation-app/release/macos/*.blockmap
+            presentation-app/release/macos/*.yml

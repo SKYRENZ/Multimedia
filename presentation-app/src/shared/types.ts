@@ -439,11 +439,18 @@ export type ShortcutAction =
 
 export type ShortcutMap = Record<ShortcutAction, string>
 
+export interface UpdatePreferences {
+  autoCheck: boolean
+  autoDownload: boolean
+  autoInstall: boolean
+}
+
 export interface AppSettings {
   shortcuts: ShortcutMap
   preferredDisplayId: number | null
   preferredDisplayLabel: string | null
   clearBackgroundColor: string
+  updates?: UpdatePreferences
 }
 
 export interface StageDisplaySyncPayload {
@@ -661,4 +668,138 @@ export interface DeckImportResult {
   mediaAssetsReused?: number
   warnings?: string[]
   error?: string
+}
+
+export type DiagnosticCategory = 'rc1' | 'rc2' | 'rc3' | 'rc4'
+
+export type DiagnosticStatus = 'PASS' | 'FAIL' | 'WARNING' | 'BLOCKED' | 'NOT TESTED' | 'RUNNING'
+
+export type DiagnosticVerificationKind =
+  | 'Automatically verified'
+  | 'Runtime verified'
+  | 'Manually confirmed'
+  | 'Configuration checked only'
+
+export interface DiagnosticTestDefinition {
+  id: string
+  category: DiagnosticCategory
+  name: string
+  description: string
+  expectedBehavior: string
+  isInteractive: boolean
+}
+
+export interface DiagnosticTestResult {
+  testId: string
+  category: DiagnosticCategory
+  name: string
+  description: string
+  expectedBehavior: string
+  actualBehavior: string
+  testMethod: DiagnosticVerificationKind
+  status: DiagnosticStatus
+  durationMs: number
+  failureStage: string | null
+  errorDetails: string | null
+  suggestedResolution: string | null
+  metrics?: Record<string, string | number>
+  executedAt: number
+}
+
+export interface DiagnosticSession {
+  id: string
+  startedAt: number
+  completedAt: number
+  appVersion: string
+  platform: string
+  arch: string
+  electronVersion: string
+  environment: 'development' | 'packaged'
+  canceled: boolean
+  results: DiagnosticTestResult[]
+}
+
+export interface DiagnosticProgress {
+  sessionId: string
+  running: boolean
+  currentTestId: string | null
+  currentTestName: string | null
+  completed: number
+  total: number
+  latestResult?: DiagnosticTestResult
+}
+
+export interface DiagnosticSnapshot {
+  definitions: DiagnosticTestDefinition[]
+  latestSession: DiagnosticSession | null
+  history: DiagnosticSession[]
+  isRunning: boolean
+  environment: {
+    appVersion: string
+    platform: string
+    arch: string
+    electronVersion: string
+    isPackaged: boolean
+  }
+}
+
+export interface ExternalDisplayPatternResult {
+  ok: boolean
+  error?: string
+  display?: DisplayInfo
+}
+
+export type UpdateStatus =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'ready-to-install'
+  | 'installing'
+  | 'up-to-date'
+  | 'failed'
+  | 'unsupported-portable'
+  | 'dev-mode'
+
+export type UpdateRuntimeTarget = 'nsis' | 'portable' | 'mac' | 'linux' | 'development'
+
+export interface UpdateInfoSummary {
+  version: string
+  releaseDate: string | null
+  releaseNotes: string | null
+  releaseUrl: string
+}
+
+export interface UpdateDownloadProgress {
+  percent: number
+  bytesPerSecond: number
+  transferred: number
+  total: number
+}
+
+export interface UpdateFailureRecord {
+  timestamp: number
+  stage: string
+  message: string
+}
+
+export interface UpdateStateSnapshot {
+  status: UpdateStatus
+  runtimeTarget: UpdateRuntimeTarget
+  currentVersion: string
+  availableUpdate: UpdateInfoSummary | null
+  progress: UpdateDownloadProgress | null
+  lastCheckedAt: number | null
+  error: string | null
+  lastFailedAttempt: UpdateFailureRecord | null
+  providerLabel: string
+  differentialSupported: boolean
+  dismissedVersion: string | null
+}
+
+export interface UpdateActionResult {
+  ok: boolean
+  error?: string
+  state: UpdateStateSnapshot
 }

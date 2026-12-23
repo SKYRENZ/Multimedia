@@ -1,0 +1,210 @@
+name: Windows Build & Release (SELAH)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: read
+
+jobs:
+  verify-windows:
+    name: Windows Verification Build (x64 NSIS + Portable)
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: presentation-app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: presentation-app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate version and Git tag
+        id: version
+        shell: pwsh
+        run: |
+          $pkg = Get-Content -Raw -Path package.json | ConvertFrom-Json
+          $pkgVersion = $pkg.version
+          if (-not $pkgVersion) {
+            throw "Missing version in presentation-app/package.json"
+          }
+          "version=$pkgVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $tagVersion = $env:GITHUB_REF -replace '^refs/tags/v', ''
+            if ($tagVersion -ne $pkgVersion) {
+              throw "Tag version (v$tagVersion) does not match package.json version ($pkgVersion)."
+            }
+            Write-Host "Validated tag v$tagVersion matches package.json $pkgVersion."
+          } else {
+            Write-Host "Verification build for package.json version $pkgVersion (non-tag run)."
+          }
+
+      - name: Stage Windows LibreOffice & Poppler converters if missing
+        shell: pwsh
+        run: |
+          $soffice = "resources\converters\win\libreoffice\program\soffice.exe"
+          $pdftoppm = "resources\converters\win\poppler\Library\bin\pdftoppm.exe"
+          if (-not (Test-Path $soffice) -or -not (Test-Path $pdftoppm)) {
+            Write-Host "Staging missing Windows offline converters..."
+            powershell -ExecutionPolicy Bypass -File scripts/stage-converters.ps1
+          } else {
+            Write-Host "Using existing staged Windows converters."
+          }
+          if (-not (Test-Path $soffice)) { throw "Missing required converter: $soffice" }
+          if (-not (Test-Path $pdftoppm)) { throw "Missing required converter: $pdftoppm" }
+          if (-not (Test-Path "resources\licenses\THIRD_PARTY_NOTICES.md")) {
+            throw "Missing required license file: resources\licenses\THIRD_PARTY_NOTICES.md"
+          }
+
+      - name: Run TypeScript, ESLint, and Production Build
+        run: |
+          npm run typecheck
+          npm run lint
+          npm run build
+
+      - name: Package Windows NSIS & Portable (non-publishing)
+        env:
+          SIGNING_CERT_LINK: ${{ secrets.WIN_CSC_LINK }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        shell: pwsh
+        run: |
+          if ($env:SIGNING_CERT_LINK -and $env:SIGNING_CERT_PASSWORD) {
+            Write-Host "Windows signing credentials detected: signing verification build."
+            $env:CSC_LINK = $env:SIGNING_CERT_LINK
+            $env:CSC_KEY_PASSWORD = $env:SIGNING_CERT_PASSWORD
+          } else {
+            Write-Warning "WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD not configured. Building unsigned verification artifacts (auto-update signature verification requires signed releases)."
+          }
+          npx electron-builder --win nsis portable --publish never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify Windows artifacts, update metadata, and packaged converters
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          $required = @(
+            "release\windows\SELAH-Setup-$v.exe",
+            "release\windows\SELAH-Setup-$v.exe.blockmap",
+            "release\windows\SELAH-Portable-$v.exe",
+            "release\windows\latest.yml",
+            "release\win-unpacked\resources\converters\libreoffice\program\soffice.exe",
+            "release\win-unpacked\resources\converters\poppler\Library\bin\pdftoppm.exe",
+            "release\win-unpacked\resources\licenses\THIRD_PARTY_NOTICES.md"
+          )
+          foreach ($path in $required) {
+            if (-not (Test-Path $path)) {
+              throw "Expected Windows build artifact or resource missing: $path"
+            }
+            Write-Host "Verified: $path"
+          }
+
+      - name: Upload Windows verification artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SELAH-Windows-x64-${{ steps.version.outputs.version }}
+          path: |
+            presentation-app/release/windows/SELAH-Setup-*.exe
+            presentation-app/release/windows/SELAH-Setup-*.exe.blockmap
+            presentation-app/release/windows/SELAH-Portable-*.exe
+            presentation-app/release/windows/latest.yml
+
+  release-windows:
+    name: Publish Windows Draft Release (x64 NSIS + Portable)
+    needs: verify-windows
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: presentation-app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: presentation-app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate version matches Git tag
+        id: version
+        shell: pwsh
+        run: |
+          $pkg = Get-Content -Raw -Path package.json | ConvertFrom-Json
+          $pkgVersion = $pkg.version
+          $tagVersion = $env:GITHUB_REF -replace '^refs/tags/v', ''
+          if ($tagVersion -ne $pkgVersion) {
+            throw "Tag version (v$tagVersion) does not match package.json version ($pkgVersion)."
+          }
+          "version=$pkgVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Stage Windows LibreOffice & Poppler converters if missing
+        shell: pwsh
+        run: |
+          $soffice = "resources\converters\win\libreoffice\program\soffice.exe"
+          $pdftoppm = "resources\converters\win\poppler\Library\bin\pdftoppm.exe"
+          if (-not (Test-Path $soffice) -or -not (Test-Path $pdftoppm)) {
+            powershell -ExecutionPolicy Bypass -File scripts/stage-converters.ps1
+          }
+          if (-not (Test-Path $soffice)) { throw "Missing required converter: $soffice" }
+          if (-not (Test-Path $pdftoppm)) { throw "Missing required converter: $pdftoppm" }
+          if (-not (Test-Path "resources\licenses\THIRD_PARTY_NOTICES.md")) {
+            throw "Missing required license file: resources\licenses\THIRD_PARTY_NOTICES.md"
+          }
+
+      - name: Verify code signing credentials for release
+        env:
+          SIGNING_CERT_LINK: ${{ secrets.WIN_CSC_LINK }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        shell: pwsh
+        run: |
+          if (-not $env:SIGNING_CERT_LINK -or -not $env:SIGNING_CERT_PASSWORD) {
+            throw "Missing WIN_CSC_LINK or WIN_CSC_KEY_PASSWORD secrets. Refusing to publish unsigned Windows release artifacts when update signature verification is enabled."
+          }
+
+      - name: Run TypeScript, ESLint, and Production Build
+        run: |
+          npm run typecheck
+          npm run lint
+          npm run build
+
+      - name: Build, Sign, and Publish Windows Draft Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        shell: pwsh
+        run: |
+          npx electron-builder --win nsis portable --publish always
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $v = "${{ steps.version.outputs.version }}"
+          foreach ($path in @(
+            "release\windows\SELAH-Setup-$v.exe",
+            "release\windows\SELAH-Setup-$v.exe.blockmap",
+            "release\windows\SELAH-Portable-$v.exe",
+            "release\windows\latest.yml"
+          )) {
+            if (-not (Test-Path $path)) {
+              throw "Missing published Windows artifact: $path"
+            }
+          }

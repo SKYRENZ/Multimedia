@@ -11,7 +11,8 @@ import type {
   ShortcutMap,
   Slide,
   SlideType,
-  Song
+  Song,
+  UpdateStateSnapshot
 } from '@shared/types'
 import { useSlideStore } from './store/slideStore'
 import { useSongStore } from './store/songStore'
@@ -38,6 +39,7 @@ import { DebugPanel } from './components/DebugPanel'
 import { StatusBar } from './components/StatusBar'
 import { PresentationOutput } from './components/PresentationOutput'
 import { StageDisplayView } from './components/StageDisplayView'
+import { ExternalDisplayTestPattern } from './components/ExternalDisplayTestPattern'
 
 const DEFAULT_SHORTCUTS: ShortcutMap = {
   nextSlide: 'ArrowRight',
@@ -129,7 +131,21 @@ function OperatorApp(): React.JSX.Element {
     shortcuts: DEFAULT_SHORTCUTS,
     preferredDisplayId: null,
     preferredDisplayLabel: null,
-    clearBackgroundColor: '#000000'
+    clearBackgroundColor: '#000000',
+    updates: { autoCheck: true, autoDownload: false, autoInstall: false }
+  })
+  const [updateState, setUpdateState] = useState<UpdateStateSnapshot>({
+    status: 'idle',
+    runtimeTarget: 'development',
+    currentVersion: '1.0.0',
+    availableUpdate: null,
+    progress: null,
+    lastCheckedAt: null,
+    error: null,
+    lastFailedAttempt: null,
+    providerLabel: 'GitHub Releases (SKYRENZ/Multimedia)',
+    differentialSupported: false,
+    dismissedVersion: null
   })
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false)
   const [importModalOpen, setImportModalOpen] = useState(false)
@@ -230,8 +246,15 @@ function OperatorApp(): React.JSX.Element {
         applyMainState(nextState)
       }
     })
+    void window.api.getUpdateState().then((st) => {
+      if (active) setUpdateState(st)
+    })
+    const unsubscribeUpdates = window.api.onUpdateStateChanged((nextUpdate) => {
+      if (active) setUpdateState(nextUpdate)
+    })
 
     const handleBeforeUnload = (): void => {
+      void window.api.saveActiveDeck(latestDeckRef.current.slides)
       void flushPendingSaves()
       void flushLibraryPendingSave(
         latestDeckRef.current.slides,
@@ -245,6 +268,7 @@ function OperatorApp(): React.JSX.Element {
       window.removeEventListener('beforeunload', handleBeforeUnload)
       unsubscribeDisplays()
       unsubscribePresentation()
+      unsubscribeUpdates()
     }
   }, [
     applyMainState,
@@ -482,6 +506,55 @@ function OperatorApp(): React.JSX.Element {
   const canGoNext = isLive
     ? liveIndex >= 0 && liveIndex < slides.length - 1
     : selectedIndex >= 0 && selectedIndex < slides.length - 1
+
+  const handleSafeInstallUpdate = useCallback(async (): Promise<{
+    ok: boolean
+    error?: string
+  }> => {
+    if (isLive) {
+      return {
+        ok: false,
+        error: 'A presentation is currently Live. Install the update after the service.'
+      }
+    }
+    try {
+      await flushPendingSaves()
+      if (useSongStore.getState().saveStatus === 'save-failed') {
+        return {
+          ok: false,
+          error:
+            useSongStore.getState().storageError ??
+            'Pending song changes failed to save. Resolve before restarting.'
+        }
+      }
+      await flushLibraryPendingSave(slides, presentationStyle ?? undefined)
+      if (usePresentationLibraryStore.getState().saveStatus === 'failed') {
+        return {
+          ok: false,
+          error:
+            usePresentationLibraryStore.getState().saveError ??
+            'Unsaved presentation changes failed to save. Resolve before restarting.'
+        }
+      }
+      await window.api.saveActiveDeck(slides)
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to flush pending changes.'
+      }
+    }
+    const res = await window.api.installUpdate()
+    setUpdateState(res.state)
+    return { ok: res.ok, error: res.error }
+  }, [isLive, flushPendingSaves, flushLibraryPendingSave, slides, presentationStyle])
+
+  const showUpdateBanner =
+    updateState.availableUpdate !== null &&
+    updateState.dismissedVersion !== updateState.availableUpdate.version &&
+    (updateState.status === 'available' ||
+      updateState.status === 'ready-to-install' ||
+      updateState.status === 'downloaded' ||
+      updateState.status === 'unsupported-portable')
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-950 text-zinc-100">
@@ -753,6 +826,13 @@ function OperatorApp(): React.JSX.Element {
         isOpen={shortcutsModalOpen}
         shortcuts={settings.shortcuts}
         clearBackgroundColor={settings.clearBackgroundColor}
+        displays={displays}
+        selectedDisplayId={selectedDisplayId}
+        isLive={isLive}
+        updateState={updateState}
+        updatePreferences={
+          settings.updates ?? { autoCheck: true, autoDownload: false, autoInstall: false }
+        }
         onClose={() => setShortcutsModalOpen(false)}
         onUpdateShortcuts={async (nextShortcuts) => {
           const updated = await window.api.updateSettings({ shortcuts: nextShortcuts })
@@ -766,7 +846,89 @@ function OperatorApp(): React.JSX.Element {
           const updated = await window.api.updateSettings({ clearBackgroundColor: hex })
           setSettings(updated)
         }}
+        onCheckForUpdates={async () => {
+          const res = await window.api.checkForUpdates()
+          setUpdateState(res.state)
+        }}
+        onDownloadUpdate={async () => {
+          const res = await window.api.downloadUpdate()
+          setUpdateState(res.state)
+        }}
+        onInstallUpdate={handleSafeInstallUpdate}
+        onOpenReleasePage={async () => {
+          await window.api.openUpdateReleasePage()
+        }}
+        onUpdatePreferences={async (patch) => {
+          const updated = await window.api.updateSettings({
+            updates: {
+              ...(settings.updates ?? { autoCheck: true, autoDownload: false, autoInstall: false }),
+              ...patch
+            }
+          })
+          setSettings(updated)
+        }}
       />
+
+      {showUpdateBanner && updateState.availableUpdate && (
+        <div className="fixed right-4 bottom-9 z-40 flex max-w-md items-center gap-3 rounded-lg border border-sky-500/40 bg-zinc-900/95 px-3.5 py-2.5 text-xs text-zinc-100 shadow-2xl">
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold text-sky-300">
+              {updateState.status === 'ready-to-install' || updateState.status === 'downloaded'
+                ? `Update Ready to Install (v${updateState.availableUpdate.version})`
+                : `StagePresenter Update Available (v${updateState.availableUpdate.version})`}
+            </div>
+            <div className="text-[11px] text-zinc-400">
+              Current v{updateState.currentVersion} → v{updateState.availableUpdate.version}
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShortcutsModalOpen(true)}
+              className="cursor-pointer rounded border border-zinc-700 px-2 py-1 text-[11px] text-zinc-200 hover:bg-zinc-800"
+            >
+              View What&apos;s New
+            </button>
+            {updateState.status === 'ready-to-install' || updateState.status === 'downloaded' ? (
+              <button
+                type="button"
+                disabled={isLive}
+                onClick={() => void handleSafeInstallUpdate()}
+                className="cursor-pointer rounded bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                Restart &amp; Update
+              </button>
+            ) : updateState.runtimeTarget === 'portable' ? (
+              <button
+                type="button"
+                onClick={() => void window.api.openUpdateReleasePage()}
+                className="cursor-pointer rounded bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-500"
+              >
+                Download
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void window.api.downloadUpdate()}
+                className="cursor-pointer rounded bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-500"
+              >
+                Download Update
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                void window.api
+                  .dismissUpdateNotification(updateState.availableUpdate!.version)
+                  .then(setUpdateState)
+              }
+              className="cursor-pointer rounded px-1.5 py-1 text-[11px] text-zinc-400 hover:text-zinc-200"
+            >
+              Later
+            </button>
+          </div>
+        </div>
+      )}
 
       {import.meta.env.DEV && (
         <DebugPanel
@@ -797,6 +959,7 @@ function App(): React.JSX.Element {
 
   if (mode === 'presentation') return <PresentationOutput />
   if (mode === 'stage-display') return <StageDisplayView />
+  if (mode === 'display-test') return <ExternalDisplayTestPattern />
   return <OperatorApp />
 }
 

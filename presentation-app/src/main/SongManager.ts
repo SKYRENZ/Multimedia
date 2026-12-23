@@ -96,11 +96,11 @@ export class SongManager {
   private writeQueue: Promise<void> = Promise.resolve()
   private initialized = false
 
-  public async initialize(): Promise<void> {
+  public async initialize(userDataDirOverride?: string): Promise<void> {
     if (this.initialized) return
     this.initialized = true
 
-    this.songsDir = join(app.getPath('userData'), 'songs')
+    this.songsDir = join(userDataDirOverride ?? app.getPath('userData'), 'songs')
     this.songsPath = join(this.songsDir, 'songs.json')
     this.backupPath = join(this.songsDir, 'songs.bak.json')
 

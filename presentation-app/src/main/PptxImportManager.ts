@@ -156,22 +156,25 @@ export class PptxImportManager {
   private assetsDir = ''
   private thumbsDir = ''
   private catalogPath = ''
+  private catalogBackupPath = ''
   private deckPath = ''
   private deckBackupPath = ''
   private catalog: ImportedPresentationMeta[] = []
+  private catalogWriteBlocked = false
   private activeChild: ChildProcess | null = null
   private isImporting = false
   private canceled = false
   private initialized = false
 
-  public async initialize(): Promise<void> {
+  public async initialize(userDataDirOverride?: string): Promise<void> {
     if (this.initialized) return
     this.initialized = true
 
-    this.baseDir = join(app.getPath('userData'), 'presentations')
+    this.baseDir = join(userDataDirOverride ?? app.getPath('userData'), 'presentations')
     this.assetsDir = join(this.baseDir, 'assets')
     this.thumbsDir = join(this.baseDir, 'thumbs')
     this.catalogPath = join(this.baseDir, 'catalog.json')
+    this.catalogBackupPath = join(this.baseDir, 'catalog.bak.json')
     this.deckPath = join(this.baseDir, 'active-deck.json')
     this.deckBackupPath = join(this.baseDir, 'active-deck.bak.json')
 
@@ -204,10 +207,24 @@ export class PptxImportManager {
     try {
       const raw = await readFile(this.deckPath, 'utf-8')
       const parsed = JSON.parse(raw)
-      return Array.isArray(parsed) ? (parsed as Slide[]) : []
+      if (Array.isArray(parsed)) {
+        return parsed as Slide[]
+      }
     } catch {
-      return []
+      // Try backup below
     }
+
+    try {
+      const bakRaw = await readFile(this.deckBackupPath, 'utf-8')
+      const bakParsed = JSON.parse(bakRaw)
+      if (Array.isArray(bakParsed)) {
+        return bakParsed as Slide[]
+      }
+    } catch {
+      // No valid backup
+    }
+
+    return []
   }
 
   public async saveActiveDeck(slides: Slide[]): Promise<void> {
@@ -232,6 +249,7 @@ export class PptxImportManager {
         await unlink(tmp).catch(() => undefined)
       } else {
         await unlink(tmp).catch(() => undefined)
+        throw error
       }
     }
   }
@@ -847,18 +865,54 @@ export class PptxImportManager {
   }
 
   private async loadCatalog(): Promise<void> {
+    let primaryErr: unknown = null
     try {
       const raw = await readFile(this.catalogPath, 'utf-8')
       const parsed = JSON.parse(raw)
       if (Array.isArray(parsed)) {
         this.catalog = parsed
+        this.catalogWriteBlocked = false
+        return
+      }
+      primaryErr = new Error('Invalid PPTX catalog structure')
+    } catch (error) {
+      primaryErr = error
+    }
+
+    const isMissing = (primaryErr as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
+
+    try {
+      const bakRaw = await readFile(this.catalogBackupPath, 'utf-8')
+      const bakParsed = JSON.parse(bakRaw)
+      if (Array.isArray(bakParsed)) {
+        this.catalog = bakParsed
+        this.catalogWriteBlocked = false
+        return
       }
     } catch {
-      this.catalog = []
+      // No valid backup
     }
+
+    this.catalog = []
+    this.catalogWriteBlocked = !isMissing
   }
 
   private async saveCatalog(): Promise<void> {
+    if (this.catalogWriteBlocked) {
+      throw new Error(
+        'PPTX catalog failed to load safely. Writes are blocked to protect existing catalog.json.'
+      )
+    }
+
+    try {
+      const st = await stat(this.catalogPath)
+      if (st.isFile() && st.size > 0) {
+        await copyFile(this.catalogPath, this.catalogBackupPath)
+      }
+    } catch {
+      // First write
+    }
+
     const serialized = JSON.stringify(this.catalog, null, 2)
     const tmp = `${this.catalogPath}.tmp`
     await writeFile(tmp, serialized, 'utf-8')
@@ -871,6 +925,7 @@ export class PptxImportManager {
         await unlink(tmp).catch(() => undefined)
       } else {
         await unlink(tmp).catch(() => undefined)
+        throw error
       }
     }
   }

@@ -114,13 +114,15 @@ export class ThemeManager {
   private backupPath = ''
   private presets: StylePreset[] = []
   private defaultStyle: SlideStyle = createDefaultSlideStyle()
+  private writeBlocked = false
+  private writeQueue: Promise<void> = Promise.resolve()
   private initialized = false
 
-  public async initialize(): Promise<void> {
+  public async initialize(userDataDirOverride?: string): Promise<void> {
     if (this.initialized) return
     this.initialized = true
 
-    this.themesDir = join(app.getPath('userData'), 'themes')
+    this.themesDir = join(userDataDirOverride ?? app.getPath('userData'), 'themes')
     this.themesPath = join(this.themesDir, 'themes.json')
     this.backupPath = join(this.themesDir, 'themes.bak.json')
 
@@ -211,55 +213,109 @@ export class ThemeManager {
     return this.getCatalog()
   }
 
+  private applyParsedCatalog(parsed: Partial<ThemeCatalogSnapshot>): boolean {
+    if (!parsed || typeof parsed !== 'object') return false
+    if (Array.isArray(parsed.presets)) {
+      this.presets = parsed.presets
+    } else {
+      return false
+    }
+    if (parsed.defaultStyle && typeof parsed.defaultStyle === 'object') {
+      this.defaultStyle = { ...createDefaultSlideStyle(), ...parsed.defaultStyle }
+    } else {
+      const def = this.presets.find((p) => p.isDefault) ?? this.presets[0]
+      this.defaultStyle = def ? def.style : createDefaultSlideStyle()
+    }
+    return true
+  }
+
   private async loadThemes(): Promise<void> {
+    let primaryErr: unknown = null
     try {
       const raw = await readFile(this.themesPath, 'utf-8')
       const parsed = JSON.parse(raw) as Partial<ThemeCatalogSnapshot>
-      if (parsed && Array.isArray(parsed.presets)) {
-        this.presets = parsed.presets
-      } else {
-        this.presets = createStarterPresets()
+      if (this.applyParsedCatalog(parsed)) {
+        this.writeBlocked = false
+        return
       }
-      if (parsed && parsed.defaultStyle && typeof parsed.defaultStyle === 'object') {
-        this.defaultStyle = { ...createDefaultSlideStyle(), ...parsed.defaultStyle }
-      } else {
-        const def = this.presets.find((p) => p.isDefault) ?? this.presets[0]
-        this.defaultStyle = def ? def.style : createDefaultSlideStyle()
+      primaryErr = new Error('Invalid themes.json structure')
+    } catch (error) {
+      primaryErr = error
+    }
+
+    const isMissing = (primaryErr as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
+
+    // Attempt recovery from themes.bak.json before falling back
+    try {
+      const bakRaw = await readFile(this.backupPath, 'utf-8')
+      const parsedBak = JSON.parse(bakRaw) as Partial<ThemeCatalogSnapshot>
+      if (this.applyParsedCatalog(parsedBak)) {
+        this.writeBlocked = false
+        return
       }
     } catch {
+      // No valid backup available
+    }
+
+    if (isMissing) {
       this.presets = createStarterPresets()
       this.defaultStyle = this.presets[0].style
+      this.writeBlocked = false
       await this.persistThemes()
+      return
     }
+
+    // Preserve corrupted/unreadable themes.json on disk and block destructive writes
+    this.presets = createStarterPresets()
+    this.defaultStyle = this.presets[0].style
+    this.writeBlocked = true
+  }
+
+  private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.writeQueue.then(task, task)
+    this.writeQueue = run.then(
+      () => undefined,
+      () => undefined
+    )
+    return run
   }
 
   private async persistThemes(): Promise<void> {
-    try {
-      const st = await stat(this.themesPath)
-      if (st.isFile() && st.size > 0) {
-        await copyFile(this.themesPath, this.backupPath)
+    return this.enqueueWrite(async () => {
+      if (this.writeBlocked) {
+        throw new Error(
+          'Theme storage failed to load safely. Writes are blocked to protect existing themes.json.'
+        )
       }
-    } catch {
-      // First save
-    }
 
-    const serialized = JSON.stringify(
-      { presets: this.presets, defaultStyle: this.defaultStyle },
-      null,
-      2
-    )
-    const tmp = `${this.themesPath}.tmp`
-    await writeFile(tmp, serialized, 'utf-8')
-    try {
-      await rename(tmp, this.themesPath)
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException | undefined)?.code
-      if (code === 'EPERM' || code === 'EBUSY') {
-        await writeFile(this.themesPath, serialized, 'utf-8')
-        await unlink(tmp).catch(() => undefined)
-      } else {
-        await unlink(tmp).catch(() => undefined)
+      try {
+        const st = await stat(this.themesPath)
+        if (st.isFile() && st.size > 0) {
+          await copyFile(this.themesPath, this.backupPath)
+        }
+      } catch {
+        // First save
       }
-    }
+
+      const serialized = JSON.stringify(
+        { presets: this.presets, defaultStyle: this.defaultStyle },
+        null,
+        2
+      )
+      const tmp = `${this.themesPath}.tmp`
+      await writeFile(tmp, serialized, 'utf-8')
+      try {
+        await rename(tmp, this.themesPath)
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException | undefined)?.code
+        if (code === 'EPERM' || code === 'EBUSY') {
+          await writeFile(this.themesPath, serialized, 'utf-8')
+          await unlink(tmp).catch(() => undefined)
+        } else {
+          await unlink(tmp).catch(() => undefined)
+          throw error
+        }
+      }
+    })
   }
 }

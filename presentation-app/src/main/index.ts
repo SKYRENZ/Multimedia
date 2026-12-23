@@ -13,6 +13,8 @@ import { PptxImportManager } from './PptxImportManager'
 import { ThemeManager } from './ThemeManager'
 import { PresentationLibraryManager } from './PresentationLibraryManager'
 import { PresentationDeckTransferManager } from './PresentationDeckTransferManager'
+import { DiagnosticsManager } from './DiagnosticsManager'
+import { UpdateManager } from './UpdateManager'
 import { debugManager } from './DebugManager'
 import { IPC_CHANNELS } from '../shared/ipc'
 import type {
@@ -47,6 +49,19 @@ const deckTransferManager = new PresentationDeckTransferManager(
   mediaManager,
   pptxImportManager
 )
+const updateManager = new UpdateManager(settingsManager, presentationManager, () => mainWindow)
+const diagnosticsManager = new DiagnosticsManager({
+  songManager,
+  presentationLibraryManager,
+  mediaManager,
+  themeManager,
+  settingsManager,
+  pptxImportManager,
+  displayManager,
+  presentationManager,
+  bibleManager,
+  updateManager
+})
 
 function createWindow(): void {
   const appIcon = nativeImage.createFromPath(icon)
@@ -141,6 +156,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.SETTINGS_UPDATE, async (_event, patch: Partial<AppSettings>) => {
     const updated = await settingsManager.updateSettings(patch)
     presentationManager.setClearBackgroundColor(updated.clearBackgroundColor)
+    updateManager.syncAutoInstallPreference()
     return updated
   })
 
@@ -395,6 +411,82 @@ function registerIpcHandlers(): void {
     })
   }
 
+  ipcMain.handle(IPC_CHANNELS.DIAGNOSTICS_GET_SNAPSHOT, () => {
+    return diagnosticsManager.getSnapshot()
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.DIAGNOSTICS_RUN,
+    (
+      _event,
+      params: {
+        scope: 'all-safe' | 'rc1' | 'rc2' | 'rc3' | 'rc4' | 'single'
+        testId?: string
+      }
+    ) => {
+      return diagnosticsManager.runDiagnostics(params, (progress) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send(IPC_CHANNELS.DIAGNOSTICS_PROGRESS, progress)
+        }
+      })
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.DIAGNOSTICS_CANCEL, () => {
+    diagnosticsManager.cancelRun()
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.DIAGNOSTICS_RECORD_MANUAL,
+    (
+      _event,
+      params: {
+        testId: string
+        status: 'PASS' | 'FAIL' | 'NOT TESTED'
+        actualBehavior: string
+        errorDetails?: string | null
+      }
+    ) => {
+      return diagnosticsManager.recordManualResult(params)
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.DIAGNOSTICS_CLEAR_HISTORY, () => {
+    return diagnosticsManager.clearHistory()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.DIAGNOSTICS_OPEN_DISPLAY_TEST, (_event, displayId: number) => {
+    return diagnosticsManager.openExternalDisplayTest(displayId)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.DIAGNOSTICS_CLOSE_DISPLAY_TEST, () => {
+    diagnosticsManager.closeExternalDisplayTest()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.UPDATES_GET_STATE, () => {
+    return updateManager.getState()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.UPDATES_CHECK, () => {
+    return updateManager.checkForUpdates()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.UPDATES_DOWNLOAD, () => {
+    return updateManager.downloadUpdate()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.UPDATES_INSTALL, () => {
+    return updateManager.installUpdate()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.UPDATES_DISMISS, (_event, version: string) => {
+    return updateManager.dismissNotification(version)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.UPDATES_OPEN_RELEASE_PAGE, () => {
+    return updateManager.openReleasePage()
+  })
+
   displayManager.onDisplaysChanged((displays) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(IPC_CHANNELS.DISPLAYS_CHANGED, displays)
@@ -420,10 +512,13 @@ app.whenReady().then(async () => {
   await bibleManager.initialize()
   await settingsManager.initialize()
   await themeManager.initialize()
+  await diagnosticsManager.initialize()
+  updateManager.initialize()
   presentationManager.setClearBackgroundColor(settingsManager.getSettings().clearBackgroundColor)
   displayManager.initialize()
   registerIpcHandlers()
   createWindow()
+  updateManager.scheduleStartupCheck()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -433,6 +528,8 @@ app.whenReady().then(async () => {
 })
 
 app.on('will-quit', () => {
+  updateManager.dispose()
+  diagnosticsManager.dispose()
   presentationManager.dispose()
   mediaManager.dispose()
   displayManager.dispose()

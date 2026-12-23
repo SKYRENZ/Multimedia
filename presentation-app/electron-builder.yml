@@ -98,5 +98,7 @@ appImage:
   artifactName: linux/${productName}-${version}.${ext}
 npmRebuild: false
 publish:
-  provider: generic
-  url: https://example.com/auto-updates
+  provider: github
+  owner: SKYRENZ
+  repo: Multimedia
+  releaseType: draft
