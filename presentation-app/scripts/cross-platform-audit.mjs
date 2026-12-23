@@ -30,8 +30,7 @@ for (const file of srcFiles) {
   const lines = content.split(/\r?\n/)
 
   const hasWinGuard =
-    content.includes("process.platform === 'win32'") ||
-    content.includes('process.platform !==')
+    content.includes("process.platform === 'win32'") || content.includes('process.platform !==')
 
   lines.forEach((line, idx) => {
     // Flag hardcoded user-specific drive paths like C:\Users\ or E:\github\
