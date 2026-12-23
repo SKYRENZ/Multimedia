@@ -12,6 +12,8 @@ import type {
   ModuleWindowAction,
   ModuleWindowId,
   ModuleWindowsState,
+  OptionalDependenciesSnapshot,
+  OptionalDependencyId,
   MediaAssetPatch,
   OutputMode,
   PptxImportProgress,
@@ -349,6 +351,26 @@ const api: PresentationApi = {
     ipcRenderer.on(IPC_CHANNELS.MODULE_WINDOW_ACTION_RECEIVED, listener)
     return () => {
       ipcRenderer.removeListener(IPC_CHANNELS.MODULE_WINDOW_ACTION_RECEIVED, listener)
+    }
+  },
+
+  getOptionalDependenciesSnapshot: () => ipcRenderer.invoke(IPC_CHANNELS.DEPS_GET_SNAPSHOT),
+
+  installOptionalDependency: (id: OptionalDependencyId, customUrl?: string | null) =>
+    ipcRenderer.invoke(IPC_CHANNELS.DEPS_INSTALL, id, customUrl ?? null),
+
+  cancelOptionalDependencyDownload: (id: OptionalDependencyId) =>
+    ipcRenderer.invoke(IPC_CHANNELS.DEPS_CANCEL, id),
+
+  validateOptionalDependencies: () => ipcRenderer.invoke(IPC_CHANNELS.DEPS_VALIDATE),
+
+  onOptionalDependenciesChanged: (callback: (snapshot: OptionalDependenciesSnapshot) => void) => {
+    const listener = (_event: IpcRendererEvent, snapshot: OptionalDependenciesSnapshot): void => {
+      callback(snapshot)
+    }
+    ipcRenderer.on(IPC_CHANNELS.DEPS_STATE_CHANGED, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.DEPS_STATE_CHANGED, listener)
     }
   }
 }

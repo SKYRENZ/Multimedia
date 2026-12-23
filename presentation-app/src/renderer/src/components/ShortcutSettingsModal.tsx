@@ -12,6 +12,7 @@ import { formatShortcutCode } from '../hooks/useKeyboardShortcuts'
 import { ColorControl } from './ColorControl'
 import { SystemDiagnosticsPanel } from './SystemDiagnosticsPanel'
 import { ApplicationUpdatesPanel } from './ApplicationUpdatesPanel'
+import { OptionalDependenciesPanel } from './OptionalDependenciesPanel'
 
 const ACTION_LABELS: { action: ShortcutAction; label: string }[] = [
   { action: 'nextSlide', label: 'Next Slide' },
@@ -347,6 +348,8 @@ export function ShortcutSettingsModal({
                     data, open the <strong>System Diagnostics</strong> tab.
                   </p>
                 </div>
+
+                <OptionalDependenciesPanel />
               </div>
             )}
 

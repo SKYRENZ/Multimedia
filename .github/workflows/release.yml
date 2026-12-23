@@ -28,31 +28,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Restore Windows x64 converter cache
-        id: converter-cache-win
-        uses: actions/cache/restore@v4
-        with:
-          path: presentation-app/resources/converters/win
-          key: selah-converters-windows-x64-lo25.8.7-poppler24.08.0-0
-
-      - name: Verify or stage Windows LibreOffice & Poppler converters
-        shell: pwsh
-        run: |
-          if ("${{ steps.converter-cache-win.outputs.cache-hit }}" -eq "true") {
-            Write-Host "[Converter Cache] Windows x64 cache restored."
-          } else {
-            Write-Host "[Converter Cache] Windows x64 cache miss. Checking local files or downloading converters."
-          }
-          powershell -ExecutionPolicy Bypass -File scripts/stage-converters.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Save Windows x64 converter cache
-        if: steps.converter-cache-win.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: presentation-app/resources/converters/win
-          key: selah-converters-windows-x64-lo25.8.7-poppler24.08.0-0
-
       - name: Typecheck & Lint
         run: |
           npm run typecheck
@@ -138,30 +113,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
-
-      - name: Restore macOS (${{ matrix.arch }}) converter cache
-        id: converter-cache-mac
-        uses: actions/cache/restore@v4
-        with:
-          path: presentation-app/resources/converters/mac
-          key: selah-converters-macos-${{ matrix.arch }}-lo25.8.7-poppler-brew-v1
-
-      - name: Verify or stage macOS LibreOffice & Poppler converters (${{ matrix.arch }})
-        run: |
-          if [ "${{ steps.converter-cache-mac.outputs.cache-hit }}" = "true" ]; then
-            echo "[Converter Cache] macOS ${{ matrix.arch }} cache restored."
-          else
-            echo "[Converter Cache] macOS ${{ matrix.arch }} cache miss. Checking local files or downloading converters."
-          fi
-          chmod +x scripts/stage-converters-mac.sh
-          ./scripts/stage-converters-mac.sh ${{ matrix.arch }}
-
-      - name: Save macOS (${{ matrix.arch }}) converter cache
-        if: steps.converter-cache-mac.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: presentation-app/resources/converters/mac
-          key: selah-converters-macos-${{ matrix.arch }}-lo25.8.7-poppler-brew-v1
 
       - name: Typecheck & Lint
         run: |

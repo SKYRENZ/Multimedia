@@ -29,11 +29,6 @@ win:
     - target: portable
       arch:
         - x64
-  extraResources:
-    - from: resources/converters/win
-      to: converters
-      filter:
-        - '**/*'
 nsis:
   artifactName: windows/${productName}-Setup-${version}.${ext}
   shortcutName: ${productName}
@@ -61,11 +56,6 @@ mac:
       arch:
         - x64
         - arm64
-  extraResources:
-    - from: resources/converters/mac
-      to: converters
-      filter:
-        - '**/*'
   extendInfo:
     - NSHighResolutionCapable: true
     - NSDocumentsFolderUsageDescription: SELAH accesses Documents when importing media or presentations.

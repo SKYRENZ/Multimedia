@@ -56,33 +56,13 @@ jobs:
             Write-Host "Verification build for package.json version $pkgVersion (non-tag run)."
           }
 
-      - name: Restore Windows x64 converter cache
-        id: converter-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: presentation-app/resources/converters/win
-          key: selah-converters-windows-x64-lo25.8.7-poppler24.08.0-0
-
-      - name: Verify or stage Windows LibreOffice & Poppler converters
+      - name: Verify required third-party license notice
         shell: pwsh
         run: |
-          if ("${{ steps.converter-cache.outputs.cache-hit }}" -eq "true") {
-            Write-Host "[Converter Cache] Windows x64 cache restored."
-          } else {
-            Write-Host "[Converter Cache] Windows x64 cache miss. Checking local files or downloading converters."
-          }
-          powershell -ExecutionPolicy Bypass -File scripts/stage-converters.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "resources\licenses\THIRD_PARTY_NOTICES.md")) {
             throw "Missing required license file: resources\licenses\THIRD_PARTY_NOTICES.md"
           }
-
-      - name: Save Windows x64 converter cache
-        if: steps.converter-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: presentation-app/resources/converters/win
-          key: selah-converters-windows-x64-lo25.8.7-poppler24.08.0-0
+          Write-Host "Optional converters (LibreOffice/Poppler) are no longer bundled in the default installer."
 
       - name: Run TypeScript, ESLint, Prettier, and Production Build
         run: |
@@ -149,8 +129,6 @@ jobs:
             "release\windows\SELAH-Setup-$v.exe.blockmap",
             "release\windows\SELAH-Portable-$v.exe",
             "release\latest.yml",
-            "release\win-unpacked\resources\converters\libreoffice\program\soffice.exe",
-            "release\win-unpacked\resources\converters\poppler\Library\bin\pdftoppm.exe",
             "release\win-unpacked\resources\licenses\THIRD_PARTY_NOTICES.md"
           )
           foreach ($path in $required) {
@@ -207,33 +185,13 @@ jobs:
           }
           "version=$pkgVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-      - name: Restore Windows x64 converter cache
-        id: converter-cache-release
-        uses: actions/cache/restore@v4
-        with:
-          path: presentation-app/resources/converters/win
-          key: selah-converters-windows-x64-lo25.8.7-poppler24.08.0-0
-
-      - name: Verify or stage Windows LibreOffice & Poppler converters
+      - name: Verify required third-party license notice
         shell: pwsh
         run: |
-          if ("${{ steps.converter-cache-release.outputs.cache-hit }}" -eq "true") {
-            Write-Host "[Converter Cache] Windows x64 cache restored."
-          } else {
-            Write-Host "[Converter Cache] Windows x64 cache miss. Checking local files or downloading converters."
-          }
-          powershell -ExecutionPolicy Bypass -File scripts/stage-converters.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "resources\licenses\THIRD_PARTY_NOTICES.md")) {
             throw "Missing required license file: resources\licenses\THIRD_PARTY_NOTICES.md"
           }
-
-      - name: Save Windows x64 converter cache
-        if: steps.converter-cache-release.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: presentation-app/resources/converters/win
-          key: selah-converters-windows-x64-lo25.8.7-poppler24.08.0-0
+          Write-Host "Optional converters (LibreOffice/Poppler) are no longer bundled in the default installer."
 
       - name: Verify code signing credentials for release
         env:
