@@ -8,11 +8,13 @@ import type {
   OutputMode,
   PresentationState,
   SavedPresentationRecord,
+  SettingsTabId,
   ShortcutMap,
   Slide,
   SlideType,
   Song,
-  UpdateStateSnapshot
+  UpdateStateSnapshot,
+  WorkspacePreferences
 } from '@shared/types'
 import { useSlideStore } from './store/slideStore'
 import { useSongStore } from './store/songStore'
@@ -40,6 +42,7 @@ import { StatusBar } from './components/StatusBar'
 import { PresentationOutput } from './components/PresentationOutput'
 import { StageDisplayView } from './components/StageDisplayView'
 import { ExternalDisplayTestPattern } from './components/ExternalDisplayTestPattern'
+import { LiveOperatorView } from './components/LiveOperatorView'
 
 const DEFAULT_SHORTCUTS: ShortcutMap = {
   nextSlide: 'ArrowRight',
@@ -132,7 +135,16 @@ function OperatorApp(): React.JSX.Element {
     preferredDisplayId: null,
     preferredDisplayLabel: null,
     clearBackgroundColor: '#000000',
-    updates: { autoCheck: true, autoDownload: false, autoInstall: false }
+    updates: { autoCheck: true, autoDownload: false, autoInstall: false },
+    workspace: {
+      presentationMode: 'editor',
+      leftSidebarCollapsed: false,
+      rightSidebarCollapsed: false,
+      leftSidebarWidth: 240,
+      rightSidebarWidth: 300,
+      lastSettingsTab: 'general',
+      editorZoom: 'fit'
+    }
   })
   const [updateState, setUpdateState] = useState<UpdateStateSnapshot>({
     status: 'idle',
@@ -148,6 +160,8 @@ function OperatorApp(): React.JSX.Element {
     dismissedVersion: null
   })
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false)
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>('general')
+  const [helpOpen, setHelpOpen] = useState(false)
   const [importModalOpen, setImportModalOpen] = useState(false)
   const [themeModalOpen, setThemeModalOpen] = useState(false)
   const [saveModalMode, setSaveModalMode] = useState<'save' | 'save-as' | null>(null)
@@ -215,6 +229,10 @@ function OperatorApp(): React.JSX.Element {
     window.api.getSettings().then((loadedSettings) => {
       if (!active) return
       setSettings(loadedSettings)
+      if (loadedSettings.workspace) {
+        setSettingsTab(loadedSettings.workspace.lastSettingsTab)
+        useSlideStore.getState().setCanvasZoom(loadedSettings.workspace.editorZoom)
+      }
       window.api.getDisplays().then(syncDisplays)
     })
 
@@ -556,11 +574,94 @@ function OperatorApp(): React.JSX.Element {
       updateState.status === 'downloaded' ||
       updateState.status === 'unsupported-portable')
 
+  const updateWorkspacePrefs = useCallback(
+    async (patch: Partial<WorkspacePreferences>): Promise<void> => {
+      const current = settingsRef.current.workspace ?? {
+        presentationMode: 'editor',
+        leftSidebarCollapsed: false,
+        rightSidebarCollapsed: false,
+        leftSidebarWidth: 240,
+        rightSidebarWidth: 300,
+        lastSettingsTab: 'general',
+        editorZoom: 'fit'
+      }
+      const updated = await window.api.updateSettings({
+        workspace: { ...current, ...patch }
+      })
+      setSettings(updated)
+    },
+    []
+  )
+
+  const startSidebarResize = useCallback(
+    (side: 'left' | 'right', e: React.MouseEvent): void => {
+      e.preventDefault()
+      const startX = e.clientX
+      const ws = settingsRef.current.workspace
+      const startWidth =
+        side === 'left' ? (ws?.leftSidebarWidth ?? 240) : (ws?.rightSidebarWidth ?? 300)
+
+      const onMove = (moveEvent: MouseEvent): void => {
+        const delta = moveEvent.clientX - startX
+        const nextWidth =
+          side === 'left'
+            ? Math.min(360, Math.max(180, startWidth + delta))
+            : Math.min(420, Math.max(260, startWidth - delta))
+        setSettings((prev) => ({
+          ...prev,
+          workspace: {
+            ...(prev.workspace ?? {
+              presentationMode: 'editor',
+              leftSidebarCollapsed: false,
+              rightSidebarCollapsed: false,
+              leftSidebarWidth: 240,
+              rightSidebarWidth: 300,
+              lastSettingsTab: 'general',
+              editorZoom: 'fit'
+            }),
+            ...(side === 'left'
+              ? { leftSidebarWidth: nextWidth }
+              : { rightSidebarWidth: nextWidth })
+          }
+        }))
+      }
+
+      const onUp = (upEvent: MouseEvent): void => {
+        window.removeEventListener('mousemove', onMove)
+        window.removeEventListener('mouseup', onUp)
+        const delta = upEvent.clientX - startX
+        const nextWidth =
+          side === 'left'
+            ? Math.min(360, Math.max(180, startWidth + delta))
+            : Math.min(420, Math.max(260, startWidth - delta))
+        void updateWorkspacePrefs(
+          side === 'left' ? { leftSidebarWidth: nextWidth } : { rightSidebarWidth: nextWidth }
+        )
+      }
+
+      window.addEventListener('mousemove', onMove)
+      window.addEventListener('mouseup', onUp)
+    },
+    [updateWorkspacePrefs]
+  )
+
+  const workspacePrefs: WorkspacePreferences = settings.workspace ?? {
+    presentationMode: 'editor',
+    leftSidebarCollapsed: false,
+    rightSidebarCollapsed: false,
+    leftSidebarWidth: 240,
+    rightSidebarWidth: 300,
+    lastSettingsTab: 'general',
+    editorZoom: 'fit'
+  }
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-950 text-zinc-100">
       <TopToolbar
         activeView={activeView}
         onChangeView={setActiveView}
+        presentationMode={workspacePrefs.presentationMode}
+        onChangePresentationMode={(mode) => void updateWorkspacePrefs({ presentationMode: mode })}
         activePresentationName={activePresentationMeta?.name ?? null}
         saveStatus={librarySaveStatus}
         onSavePresentation={async () => {
@@ -597,70 +698,153 @@ function OperatorApp(): React.JSX.Element {
         onGoLive={handleGoLive}
         onToggleOutputMode={handleToggleOutputMode}
         onOpenStageDisplay={() => void window.api.openStageDisplay()}
-        onOpenShortcuts={() => setShortcutsModalOpen(true)}
+        onOpenSettingsTab={(tab) => {
+          setSettingsTab(tab)
+          void updateWorkspacePrefs({ lastSettingsTab: tab })
+          setShortcutsModalOpen(true)
+        }}
+        onOpenHelp={() => setHelpOpen(true)}
         onOpenThemeEditor={() => setThemeModalOpen(true)}
         onPresent={handlePresent}
         onStop={handleStop}
       />
 
       {activeView === 'presentation' ? (
-        <main className="flex min-h-0 flex-1 overflow-hidden">
-          <SlideSidebar
-            slides={slides}
-            selectedSlideId={selectedSlideId}
-            liveSlideId={isLive ? liveSlideId : null}
-            onSelectSlide={selectSlide}
-            onDuplicateSlide={duplicateSlide}
-            onDeleteSlide={handleDeleteSlide}
-            onReorderSlides={reorderSlides}
-          />
-
-          <SlideWorkspace
-            selectedSlide={selectedSlide}
-            selectedSlideNumber={selectedIndex >= 0 ? selectedIndex + 1 : null}
-            isSelectedSlideLive={
-              isLive && selectedSlide !== null && selectedSlide.id === liveSlideId
-            }
-            isSingleMonitor={displays.length === 1}
-            errorMessage={errorMessage}
-            onDismissError={() => setErrorMessage(null)}
-            onNewSlide={handleNewSlide}
-            onOverflowChange={setIsPreviewOverflowing}
-            onImageErrorChange={setIsPreviewImageError}
-          />
-
-          {selectedSlide && (
-            <SlidePropertiesPanel
-              slide={selectedSlide}
-              isOverflowing={isPreviewOverflowing}
-              isImageError={isPreviewImageError}
-              hasSongStyle={Boolean(
-                selectedSlide.type === 'text' &&
-                selectedSlide.source &&
-                songs.find((s) => s.id === selectedSlide.source?.songId)?.style
-              )}
-              hasPresentationStyle={presentationStyle !== null}
-              onUpdateText={(patch) => updateTextSlide(selectedSlide.id, patch)}
-              onUpdateBible={(patch) => updateBibleSlide(selectedSlide.id, patch)}
-              onUpdateBackground={(patch) => updateSlideBackground(selectedSlide.id, patch)}
-              onUpdateTransition={(patch) => updateSlideTransition(selectedSlide.id, patch)}
-              onResetToSongStyle={() => {
-                if (selectedSlide.type === 'text' && selectedSlide.source) {
-                  const sourceSong = songs.find((s) => s.id === selectedSlide.source?.songId)
-                  if (sourceSong?.style) {
-                    resetSlideStyle(selectedSlide.id, sourceSong.style)
-                  }
-                }
-              }}
-              onResetToPresentationStyle={() => {
-                if (presentationStyle) {
-                  resetSlideStyle(selectedSlide.id, presentationStyle)
-                }
-              }}
-              onResetToDefaultStyle={() => resetSlideStyle(selectedSlide.id, defaultStyle)}
+        workspacePrefs.presentationMode === 'live' ? (
+          <main className="flex min-h-0 flex-1 overflow-hidden">
+            <SlideSidebar
+              slides={slides}
+              selectedSlideId={selectedSlideId}
+              liveSlideId={isLive ? liveSlideId : null}
+              collapsed={workspacePrefs.leftSidebarCollapsed}
+              width={workspacePrefs.leftSidebarWidth}
+              onToggleCollapse={() =>
+                void updateWorkspacePrefs({
+                  leftSidebarCollapsed: !workspacePrefs.leftSidebarCollapsed
+                })
+              }
+              onNewSlide={handleNewSlide}
+              onSelectSlide={selectSlide}
+              onDuplicateSlide={duplicateSlide}
+              onDeleteSlide={handleDeleteSlide}
+              onReorderSlides={reorderSlides}
             />
-          )}
-        </main>
+            <LiveOperatorView
+              liveSlide={liveSlideSnapshot}
+              previewSlide={selectedSlide}
+              nextSlide={
+                liveIndex >= 0 && liveIndex + 1 < slides.length
+                  ? slides[liveIndex + 1]
+                  : selectedIndex >= 0 && selectedIndex + 1 < slides.length
+                    ? slides[selectedIndex + 1]
+                    : null
+              }
+              isLive={isLive}
+              outputMode={outputMode}
+              canGoPrevious={canGoPrevious}
+              canGoNext={canGoNext}
+              canGoLive={isLive && selectedSlide !== null}
+              onPrevious={handlePrevious}
+              onNext={handleNext}
+              onGoLive={handleGoLive}
+              onToggleOutputMode={handleToggleOutputMode}
+              onOpenSongs={() => setActiveView('songs')}
+              onOpenBible={() => setActiveView('bible')}
+              onSwitchToEditor={() => void updateWorkspacePrefs({ presentationMode: 'editor' })}
+            />
+          </main>
+        ) : (
+          <main className="flex min-h-0 flex-1 overflow-hidden">
+            <SlideSidebar
+              slides={slides}
+              selectedSlideId={selectedSlideId}
+              liveSlideId={isLive ? liveSlideId : null}
+              collapsed={workspacePrefs.leftSidebarCollapsed}
+              width={workspacePrefs.leftSidebarWidth}
+              onToggleCollapse={() =>
+                void updateWorkspacePrefs({
+                  leftSidebarCollapsed: !workspacePrefs.leftSidebarCollapsed
+                })
+              }
+              onNewSlide={handleNewSlide}
+              onSelectSlide={selectSlide}
+              onDuplicateSlide={duplicateSlide}
+              onDeleteSlide={handleDeleteSlide}
+              onReorderSlides={reorderSlides}
+            />
+
+            {!workspacePrefs.leftSidebarCollapsed && (
+              <div
+                onMouseDown={(e) => startSidebarResize('left', e)}
+                title="Drag to resize Slides sidebar"
+                className="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-sky-500/40"
+              />
+            )}
+
+            <SlideWorkspace
+              selectedSlide={selectedSlide}
+              selectedSlideNumber={selectedIndex >= 0 ? selectedIndex + 1 : null}
+              isSelectedSlideLive={
+                isLive && selectedSlide !== null && selectedSlide.id === liveSlideId
+              }
+              isSingleMonitor={displays.length === 1}
+              errorMessage={errorMessage}
+              onDismissError={() => setErrorMessage(null)}
+              onNewSlide={handleNewSlide}
+              onOverflowChange={setIsPreviewOverflowing}
+              onImageErrorChange={setIsPreviewImageError}
+              onZoomPersisted={(z) => void updateWorkspacePrefs({ editorZoom: z })}
+            />
+
+            {selectedSlide && (
+              <>
+                {!workspacePrefs.rightSidebarCollapsed && (
+                  <div
+                    onMouseDown={(e) => startSidebarResize('right', e)}
+                    title="Drag to resize Inspector sidebar"
+                    className="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-sky-500/40"
+                  />
+                )}
+                <SlidePropertiesPanel
+                  slide={selectedSlide}
+                  isOverflowing={isPreviewOverflowing}
+                  isImageError={isPreviewImageError}
+                  collapsed={workspacePrefs.rightSidebarCollapsed}
+                  width={workspacePrefs.rightSidebarWidth}
+                  onToggleCollapse={() =>
+                    void updateWorkspacePrefs({
+                      rightSidebarCollapsed: !workspacePrefs.rightSidebarCollapsed
+                    })
+                  }
+                  hasSongStyle={Boolean(
+                    selectedSlide.type === 'text' &&
+                    selectedSlide.source &&
+                    songs.find((s) => s.id === selectedSlide.source?.songId)?.style
+                  )}
+                  hasPresentationStyle={presentationStyle !== null}
+                  onUpdateText={(patch) => updateTextSlide(selectedSlide.id, patch)}
+                  onUpdateBible={(patch) => updateBibleSlide(selectedSlide.id, patch)}
+                  onUpdateBackground={(patch) => updateSlideBackground(selectedSlide.id, patch)}
+                  onUpdateTransition={(patch) => updateSlideTransition(selectedSlide.id, patch)}
+                  onResetToSongStyle={() => {
+                    if (selectedSlide.type === 'text' && selectedSlide.source) {
+                      const sourceSong = songs.find((s) => s.id === selectedSlide.source?.songId)
+                      if (sourceSong?.style) {
+                        resetSlideStyle(selectedSlide.id, sourceSong.style)
+                      }
+                    }
+                  }}
+                  onResetToPresentationStyle={() => {
+                    if (presentationStyle) {
+                      resetSlideStyle(selectedSlide.id, presentationStyle)
+                    }
+                  }}
+                  onResetToDefaultStyle={() => resetSlideStyle(selectedSlide.id, defaultStyle)}
+                />
+              </>
+            )}
+          </main>
+        )
       ) : activeView === 'library' ? (
         <PresentationLibraryView
           onOpenPresentation={(record) => {
@@ -824,6 +1008,11 @@ function OperatorApp(): React.JSX.Element {
 
       <ShortcutSettingsModal
         isOpen={shortcutsModalOpen}
+        activeTab={settingsTab}
+        onChangeTab={(tab) => {
+          setSettingsTab(tab)
+          void updateWorkspacePrefs({ lastSettingsTab: tab })
+        }}
         shortcuts={settings.shortcuts}
         clearBackgroundColor={settings.clearBackgroundColor}
         displays={displays}
@@ -833,6 +1022,7 @@ function OperatorApp(): React.JSX.Element {
         updatePreferences={
           settings.updates ?? { autoCheck: true, autoDownload: false, autoInstall: false }
         }
+        workspacePreferences={workspacePrefs}
         onClose={() => setShortcutsModalOpen(false)}
         onUpdateShortcuts={async (nextShortcuts) => {
           const updated = await window.api.updateSettings({ shortcuts: nextShortcuts })
@@ -846,6 +1036,19 @@ function OperatorApp(): React.JSX.Element {
           const updated = await window.api.updateSettings({ clearBackgroundColor: hex })
           setSettings(updated)
         }}
+        onSelectDisplay={handleSelectDisplay}
+        onResetWorkspaceLayout={async () => {
+          useSlideStore.getState().setCanvasZoom('fit')
+          await updateWorkspacePrefs({
+            presentationMode: 'editor',
+            leftSidebarCollapsed: false,
+            rightSidebarCollapsed: false,
+            leftSidebarWidth: 240,
+            rightSidebarWidth: 300,
+            editorZoom: 'fit'
+          })
+        }}
+        onUpdateWorkspace={updateWorkspacePrefs}
         onCheckForUpdates={async () => {
           const res = await window.api.checkForUpdates()
           setUpdateState(res.state)
@@ -868,6 +1071,44 @@ function OperatorApp(): React.JSX.Element {
           setSettings(updated)
         }}
       />
+
+      {helpOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="SELAH Quick Guide"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+        >
+          <div className="w-full max-w-lg rounded-lg border border-zinc-800 bg-zinc-900 p-5 text-xs text-zinc-200 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between border-b border-zinc-800 pb-2">
+              <h2 className="text-sm font-semibold">SELAH Quick Guide</h2>
+              <button
+                type="button"
+                onClick={() => setHelpOpen(false)}
+                className="cursor-pointer rounded px-2 py-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+              >
+                ×
+              </button>
+            </div>
+            <div className="space-y-2.5 leading-relaxed text-zinc-300">
+              <p>
+                <strong>1. Build Slides (Editor Mode):</strong> Use <em>+ Add</em> above the canvas
+                to insert Text, Images, or Shapes. Double-click text to edit inline, and use the{' '}
+                <em>Properties</em> / <em>Layers</em> tabs on the right.
+              </p>
+              <p>
+                <strong>2. Songs, Bible &amp; Media:</strong> Switch workspaces in the top bar to
+                add lyrics, Scripture passages, or backgrounds without interrupting Live output.
+              </p>
+              <p>
+                <strong>3. Present (Live Mode):</strong> Select your projector monitor, click{' '}
+                <em>Present</em>, and switch to <em>Live Mode</em> for distraction-free service
+                controls (Prev/Next, Go Live, Black, Clear, Freeze).
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showUpdateBanner && updateState.availableUpdate && (
         <div className="fixed right-4 bottom-9 z-40 flex max-w-md items-center gap-3 rounded-lg border border-sky-500/40 bg-zinc-900/95 px-3.5 py-2.5 text-xs text-zinc-100 shadow-2xl">

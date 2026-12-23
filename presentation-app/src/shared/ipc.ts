@@ -10,6 +10,7 @@ import type {
   DeckImportResult,
   DeckTransferProgress,
   DeleteSongResult,
+  DevCompatibilitySnapshot,
   DiagnosticCategory,
   DiagnosticProgress,
   DiagnosticSnapshot,
@@ -136,7 +137,12 @@ export const IPC_CHANNELS = {
   UPDATES_INSTALL: 'updates:install',
   UPDATES_DISMISS: 'updates:dismiss',
   UPDATES_OPEN_RELEASE_PAGE: 'updates:open-release-page',
-  UPDATES_STATE_CHANGED: 'updates:state-changed'
+  UPDATES_STATE_CHANGED: 'updates:state-changed',
+  COMPAT_GET_SNAPSHOT: 'compat:get-snapshot',
+  COMPAT_RUN_PREFLIGHT: 'compat:run-preflight',
+  COMPAT_VALIDATE_DEPS: 'compat:validate-deps',
+  COMPAT_REPAIR_LOCKFILE: 'compat:repair-lockfile',
+  COMPAT_OPEN_CI_RESULTS: 'compat:open-ci-results'
 } as const
 
 export interface PresentationApi {
@@ -244,4 +250,9 @@ export interface PresentationApi {
   dismissUpdateNotification: (version: string) => Promise<UpdateStateSnapshot>
   openUpdateReleasePage: () => Promise<void>
   onUpdateStateChanged: (callback: (state: UpdateStateSnapshot) => void) => () => void
+  getCompatibilitySnapshot?: () => Promise<DevCompatibilitySnapshot>
+  runLocalPreflight?: () => Promise<DevCompatibilitySnapshot>
+  validateDependencies?: () => Promise<DevCompatibilitySnapshot>
+  repairDependencyLockfile?: () => Promise<DevCompatibilitySnapshot>
+  openCiResults?: () => Promise<void>
 }

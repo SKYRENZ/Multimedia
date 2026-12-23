@@ -41,11 +41,62 @@ export interface SlideTransition {
   direction: TransitionDirection
 }
 
+export type ShapeType = 'rectangle' | 'rounded-rectangle' | 'ellipse' | 'line'
+
+export interface SlideElementBase {
+  id: string
+  type: 'text' | 'image' | 'shape'
+  name: string
+  x: number
+  y: number
+  width: number
+  height: number
+  rotation: number
+  zIndex: number
+  locked: boolean
+  visible: boolean
+  opacity: number
+}
+
+export interface TextSlideElement extends SlideElementBase {
+  type: 'text'
+  text: string
+  fontFamily: FontFamily
+  fontSize: number
+  fontWeight: FontWeight
+  textColor: string
+  horizontalAlign: HorizontalAlign
+  verticalAlign: VerticalAlign
+  lineHeight: number
+  textShadow: boolean
+  hasCustomStyleOverride?: boolean
+}
+
+export interface ImageSlideElement extends SlideElementBase {
+  type: 'image'
+  imageAssetId: string
+  fit: BackgroundFit
+  lockAspectRatio: boolean
+  aspectRatio?: number | null
+}
+
+export interface ShapeSlideElement extends SlideElementBase {
+  type: 'shape'
+  shapeType: ShapeType
+  fillColor: string
+  borderColor: string
+  borderWidth: number
+  borderRadius: number
+}
+
+export type SlideElement = TextSlideElement | ImageSlideElement | ShapeSlideElement
+
 export interface BlankSlide {
   id: string
   type: 'blank'
   background: SlideBackground
   transition?: SlideTransition
+  elements?: SlideElement[]
   pptxSource?: {
     presentationId: string
     slideNumber: number
@@ -76,6 +127,7 @@ export interface TextSlide {
   maxWidthPercent?: number
   hasCustomStyleOverride?: boolean
   transition?: SlideTransition
+  elements?: SlideElement[]
   source?: SongSlideSource
 }
 
@@ -107,6 +159,7 @@ export interface BibleSlide {
   maxWidthPercent?: number
   hasCustomStyleOverride?: boolean
   transition?: SlideTransition
+  elements?: SlideElement[]
 }
 
 export type Slide = BlankSlide | TextSlide | BibleSlide
@@ -445,12 +498,26 @@ export interface UpdatePreferences {
   autoInstall: boolean
 }
 
+export type SettingsTabId =
+  'general' | 'presentation' | 'display' | 'shortcuts' | 'storage' | 'updates' | 'diagnostics'
+
+export interface WorkspacePreferences {
+  presentationMode: 'editor' | 'live'
+  leftSidebarCollapsed: boolean
+  rightSidebarCollapsed: boolean
+  leftSidebarWidth: number
+  rightSidebarWidth: number
+  lastSettingsTab: SettingsTabId
+  editorZoom: 'fit' | number
+}
+
 export interface AppSettings {
   shortcuts: ShortcutMap
   preferredDisplayId: number | null
   preferredDisplayLabel: string | null
   clearBackgroundColor: string
   updates?: UpdatePreferences
+  workspace?: WorkspacePreferences
 }
 
 export interface StageDisplaySyncPayload {
@@ -802,4 +869,43 @@ export interface UpdateActionResult {
   ok: boolean
   error?: string
   state: UpdateStateSnapshot
+}
+
+export type ReleaseReadinessStatus = 'READY' | 'BLOCKED' | 'NOT VERIFIED'
+
+export interface DevCompatibilityStepResult {
+  name: string
+  ok: boolean
+  durationMs: number
+  error: string | null
+}
+
+export interface DevCompatibilitySnapshot {
+  generatedAt: number
+  appVersion: string
+  commitSha: string
+  resultCommitSha: string | null
+  isStale: boolean
+  platform: string
+  nodeVersion: string
+  npmVersion: string
+  lockStatus: 'VALID' | 'INCONSISTENT' | 'UNKNOWN'
+  missingDependencies: string[]
+  preflightSteps: DevCompatibilityStepResult[]
+  windows: {
+    localAnalysis: 'PASS' | 'FAIL' | 'NOT VERIFIED'
+    ciResult: 'PASS' | 'FAIL' | 'NOT VERIFIED'
+    buildResult: 'PASS' | 'FAIL' | 'NOT VERIFIED'
+    blockingIssues: string[]
+  }
+  macos: {
+    localAnalysis: 'PASS' | 'FAIL' | 'NOT VERIFIED'
+    ciResult: 'PASS' | 'FAIL' | 'NOT VERIFIED'
+    buildResult: 'PASS' | 'FAIL' | 'NOT VERIFIED'
+    blockingIssues: string[]
+  }
+  releaseReadiness: ReleaseReadinessStatus
+  blockingChecks: string[]
+  requiredFixes: string[]
+  lastRepairMessage: string | null
 }

@@ -97,6 +97,13 @@ All runtime tests below were executed in isolated Electron main-process runs (`t
 - **Verified**: TypeScript, ESLint, production build (`npm run build`), `Settings > Application Updates` UI, Live-presentation & unsaved-changes restart guards, `rc4-update-health` diagnostic check, and CI workflow updates (`.github/workflows/release.yml` uploading `.exe`, `.dmg`, `.zip`, `.blockmap`, `.yml`).
 - **Not Yet Verified (Requires Published Releases & Signing)**: Live two-version NSIS upgrade (`1.0.0` → `1.0.1`) over HTTPS GitHub Releases, actual differential `.blockmap` byte-saving measurement, and signed/notarized macOS `MacUpdater` ZIP upgrade.
 
+## === CROSS-PLATFORM COMPATIBILITY & PRE-RELEASE VALIDATION ===
+
+- **Preflight**: `npm run preflight` (`validate-deps.mjs`, `typecheck`, `lint`, `cross-platform-audit.mjs`, `build`).
+- **Root Cause of `@emnapi/*` CI Issue**: `@tailwindcss/oxide-wasm32-wasi@4.3.5` (optional) declares `@emnapi/{core@1.11.3, runtime@1.11.3, wasi-threads@1.2.3}` as `bundleDependencies` (`inBundle: true`). `npm run deps:repair` regenerated `package-lock.json` cleanly and verified `npm ci --dry-run`.
+- **Git Hooks**: `npm run hooks:install` installed `.git/hooks/pre-commit` and `.git/hooks/pre-push`.
+- **CI Workflow**: `.github/workflows/compatibility-check.yml` (`Windows Compatibility`, `macOS Compatibility`).
+
 ## === FINAL STATUS ===
 
 **PARTIAL** — All isolated runtime persistence, restart, transfer, and corruption-simulation tests passed (28/28) after fixes, and `typecheck`, `lint`, and `build` succeeded; live PPTX LibreOffice conversion, OS-level `ENOSPC`/`EACCES`, and packaged `.exe` manual checks remain unverified.

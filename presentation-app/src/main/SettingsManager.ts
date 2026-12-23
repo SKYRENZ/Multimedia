@@ -1,7 +1,14 @@
 import { app } from 'electron'
 import { copyFile, mkdir, readFile, rename, stat, unlink, writeFile } from 'fs/promises'
 import { join } from 'path'
-import type { AppSettings, ShortcutAction, ShortcutMap, UpdatePreferences } from '../shared/types'
+import type {
+  AppSettings,
+  SettingsTabId,
+  ShortcutAction,
+  ShortcutMap,
+  UpdatePreferences,
+  WorkspacePreferences
+} from '../shared/types'
 
 export const DEFAULT_SHORTCUTS: ShortcutMap = {
   nextSlide: 'ArrowRight',
@@ -22,13 +29,60 @@ export const DEFAULT_UPDATE_PREFERENCES: UpdatePreferences = {
   autoInstall: false
 }
 
+export const DEFAULT_WORKSPACE_PREFERENCES: WorkspacePreferences = {
+  presentationMode: 'editor',
+  leftSidebarCollapsed: false,
+  rightSidebarCollapsed: false,
+  leftSidebarWidth: 240,
+  rightSidebarWidth: 300,
+  lastSettingsTab: 'general',
+  editorZoom: 'fit'
+}
+
+const VALID_SETTINGS_TABS = new Set<SettingsTabId>([
+  'general',
+  'presentation',
+  'display',
+  'shortcuts',
+  'storage',
+  'updates',
+  'diagnostics'
+])
+
 function createDefaultSettings(): AppSettings {
   return {
     shortcuts: { ...DEFAULT_SHORTCUTS },
     preferredDisplayId: null,
     preferredDisplayLabel: null,
     clearBackgroundColor: '#000000',
-    updates: { ...DEFAULT_UPDATE_PREFERENCES }
+    updates: { ...DEFAULT_UPDATE_PREFERENCES },
+    workspace: { ...DEFAULT_WORKSPACE_PREFERENCES }
+  }
+}
+
+function sanitizeWorkspacePreferences(raw: unknown): WorkspacePreferences {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_WORKSPACE_PREFERENCES }
+  const r = raw as Record<string, unknown>
+  return {
+    presentationMode: r.presentationMode === 'live' ? 'live' : 'editor',
+    leftSidebarCollapsed: Boolean(r.leftSidebarCollapsed),
+    rightSidebarCollapsed: Boolean(r.rightSidebarCollapsed),
+    leftSidebarWidth:
+      typeof r.leftSidebarWidth === 'number'
+        ? Math.min(360, Math.max(180, Math.round(r.leftSidebarWidth)))
+        : DEFAULT_WORKSPACE_PREFERENCES.leftSidebarWidth,
+    rightSidebarWidth:
+      typeof r.rightSidebarWidth === 'number'
+        ? Math.min(420, Math.max(260, Math.round(r.rightSidebarWidth)))
+        : DEFAULT_WORKSPACE_PREFERENCES.rightSidebarWidth,
+    lastSettingsTab: VALID_SETTINGS_TABS.has(r.lastSettingsTab as SettingsTabId)
+      ? (r.lastSettingsTab as SettingsTabId)
+      : 'general',
+    editorZoom:
+      r.editorZoom === 'fit' ||
+      (typeof r.editorZoom === 'number' && r.editorZoom >= 0.25 && r.editorZoom <= 1.5)
+        ? r.editorZoom
+        : 'fit'
   }
 }
 
@@ -93,7 +147,8 @@ export class SettingsManager {
     return {
       ...this.settings,
       shortcuts: { ...this.settings.shortcuts },
-      updates: sanitizeUpdatePreferences(this.settings.updates)
+      updates: sanitizeUpdatePreferences(this.settings.updates),
+      workspace: sanitizeWorkspacePreferences(this.settings.workspace)
     }
   }
 
@@ -117,7 +172,10 @@ export class SettingsManager {
           : this.settings.clearBackgroundColor,
       updates: patch.updates
         ? sanitizeUpdatePreferences({ ...this.settings.updates, ...patch.updates })
-        : sanitizeUpdatePreferences(this.settings.updates)
+        : sanitizeUpdatePreferences(this.settings.updates),
+      workspace: patch.workspace
+        ? sanitizeWorkspacePreferences({ ...this.settings.workspace, ...patch.workspace })
+        : sanitizeWorkspacePreferences(this.settings.workspace)
     }
 
     this.settings = next
@@ -141,7 +199,8 @@ export class SettingsManager {
         /^#[0-9a-fA-F]{6}$/.test(parsed.clearBackgroundColor)
           ? parsed.clearBackgroundColor.toLowerCase()
           : '#000000',
-      updates: sanitizeUpdatePreferences(parsed.updates)
+      updates: sanitizeUpdatePreferences(parsed.updates),
+      workspace: sanitizeWorkspacePreferences(parsed.workspace)
     }
   }
 

@@ -823,8 +823,9 @@ export class MediaManager {
   ): Promise<MediaCatalogResult> {
     const isReferencedBySlides = referencedIds.includes(assetId)
     const isReferencedByLive =
-      (liveSlide?.background.type === 'image' || liveSlide?.background.type === 'video') &&
-      liveSlide.background.imageAssetId === assetId
+      ((liveSlide?.background.type === 'image' || liveSlide?.background.type === 'video') &&
+        liveSlide.background.imageAssetId === assetId) ||
+      Boolean(liveSlide?.elements?.some((el) => el.type === 'image' && el.imageAssetId === assetId))
 
     if (isReferencedBySlides || isReferencedByLive) {
       return {

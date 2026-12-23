@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from 'react'
-import type { Slide } from '@shared/types'
+import type { Slide, SlideType } from '@shared/types'
 import { SlideRenderer } from './SlideRenderer'
 
 type DropPosition = 'before' | 'after'
@@ -121,6 +121,10 @@ interface SlideSidebarProps {
   slides: Slide[]
   selectedSlideId: string | null
   liveSlideId: string | null
+  collapsed?: boolean
+  width?: number
+  onToggleCollapse?: () => void
+  onNewSlide?: (type: SlideType) => void
   onSelectSlide: (id: string) => void
   onDuplicateSlide: (id: string) => void
   onDeleteSlide: (id: string) => void
@@ -131,6 +135,10 @@ export function SlideSidebar({
   slides,
   selectedSlideId,
   liveSlideId,
+  collapsed = false,
+  width = 240,
+  onToggleCollapse,
+  onNewSlide,
   onSelectSlide,
   onDuplicateSlide,
   onDeleteSlide,
@@ -210,11 +218,57 @@ export function SlideSidebar({
     setDropIndicator(null)
   }
 
+  if (collapsed) {
+    return (
+      <aside className="flex w-10 shrink-0 flex-col items-center border-r border-zinc-800 bg-zinc-900/70 py-3">
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          title="Expand Slides Sidebar"
+          aria-label="Expand Slides Sidebar"
+          className="cursor-pointer rounded p-1.5 text-xs font-semibold text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+        >
+          &gt;
+        </button>
+      </aside>
+    )
+  }
+
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-zinc-800 bg-zinc-900/70">
-      <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-2.5">
-        <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Slides</span>
-        <span className="text-xs text-zinc-500">{slides.length}</span>
+    <aside
+      style={{ width: `${width}px` }}
+      className="flex shrink-0 flex-col border-r border-zinc-800 bg-zinc-900/70"
+    >
+      <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-2">
+        <div className="flex items-center gap-1.5">
+          <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            Slides
+          </span>
+          <span className="text-[11px] text-zinc-500">({slides.length})</span>
+        </div>
+        <div className="flex items-center gap-1">
+          {onNewSlide && (
+            <button
+              type="button"
+              onClick={() => onNewSlide('text')}
+              title="Add New Text Slide"
+              className="cursor-pointer rounded border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700"
+            >
+              + Add
+            </button>
+          )}
+          {onToggleCollapse && (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              title="Collapse Slides Sidebar"
+              aria-label="Collapse Slides Sidebar"
+              className="cursor-pointer rounded px-1.5 py-0.5 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+            >
+              &lt;
+            </button>
+          )}
+        </div>
       </div>
 
       <div
@@ -227,7 +281,7 @@ export function SlideSidebar({
       >
         {slides.length === 0 ? (
           <div className="rounded-md border border-dashed border-zinc-800 p-4 text-center text-xs text-zinc-500">
-            No slides yet. Click <span className="text-zinc-300">+ New Slide</span> to begin.
+            Start by adding your first slide.
           </div>
         ) : (
           slides.map((slide, index) => (

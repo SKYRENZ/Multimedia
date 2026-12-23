@@ -94,6 +94,13 @@ function extractMediaIdsFromSlides(slides: Slide[]): string[] {
     ) {
       ids.push(slide.background.imageAssetId)
     }
+    if (Array.isArray(slide.elements)) {
+      for (const el of slide.elements) {
+        if (el.type === 'image' && el.imageAssetId) {
+          ids.push(el.imageAssetId)
+        }
+      }
+    }
   }
   return ids
 }

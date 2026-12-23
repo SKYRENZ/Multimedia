@@ -242,7 +242,12 @@ const api: PresentationApi = {
   ...(process.env.NODE_ENV === 'development'
     ? {
         getDebugSnapshot: () => ipcRenderer.invoke(IPC_CHANNELS.DEBUG_GET_SNAPSHOT),
-        clearDebugEvents: () => ipcRenderer.invoke(IPC_CHANNELS.DEBUG_CLEAR)
+        clearDebugEvents: () => ipcRenderer.invoke(IPC_CHANNELS.DEBUG_CLEAR),
+        getCompatibilitySnapshot: () => ipcRenderer.invoke(IPC_CHANNELS.COMPAT_GET_SNAPSHOT),
+        runLocalPreflight: () => ipcRenderer.invoke(IPC_CHANNELS.COMPAT_RUN_PREFLIGHT),
+        validateDependencies: () => ipcRenderer.invoke(IPC_CHANNELS.COMPAT_VALIDATE_DEPS),
+        repairDependencyLockfile: () => ipcRenderer.invoke(IPC_CHANNELS.COMPAT_REPAIR_LOCKFILE),
+        openCiResults: () => ipcRenderer.invoke(IPC_CHANNELS.COMPAT_OPEN_CI_RESULTS)
       }
     : {}),
 

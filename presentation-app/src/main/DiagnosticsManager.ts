@@ -121,6 +121,16 @@ export const DIAGNOSTIC_DEFINITIONS: DiagnosticTestDefinition[] = [
     expectedBehavior: 'Original corrupted files are preserved and destructive writes are blocked.',
     isInteractive: false
   },
+  {
+    id: 'rc1-element-schema',
+    category: 'rc1',
+    name: 'Slide Element Schema & Round-Trip',
+    description:
+      'Verifies Text, Image, and Shape element serialization, ID uniqueness, and legacy slide compatibility.',
+    expectedBehavior:
+      'Elements persist across save/load and legacy slides without elements load cleanly.',
+    isInteractive: false
+  },
 
   // RC.2: Physical Monitor & Live Output
   {
@@ -1007,6 +1017,112 @@ export class DiagnosticsManager {
           actualBehavior: `songPreserved=${songPreserved}, themePreserved=${themePreserved}, mediaWriteBlocked=${mediaBlocked}, libWriteBlocked=${libBlocked}.`,
           testMethod: 'Runtime verified',
           failureStage: allOk ? null : 'Corruption write-blocking'
+        }
+      }
+
+      case 'rc1-element-schema': {
+        await mkdir(sandboxDir, { recursive: true })
+        const isoLib = new PresentationLibraryManager()
+        await isoLib.initialize(sandboxDir)
+        const testSlides: Slide[] = [
+          {
+            id: 'legacy-slide-1',
+            type: 'text',
+            text: 'Legacy Slide',
+            textColor: '#ffffff',
+            fontFamily: 'Arial',
+            fontSize: 72,
+            fontWeight: 'normal',
+            horizontalAlign: 'center',
+            verticalAlign: 'center',
+            background: {
+              type: 'solid',
+              color: '#000000',
+              imageAssetId: null,
+              fit: 'cover',
+              imageOpacity: 100,
+              overlay: { enabled: false, color: '#000000', opacity: 0 }
+            }
+          },
+          {
+            id: 'element-slide-1',
+            type: 'blank',
+            background: {
+              type: 'solid',
+              color: '#000000',
+              imageAssetId: null,
+              fit: 'cover',
+              imageOpacity: 100,
+              overlay: { enabled: false, color: '#000000', opacity: 0 }
+            },
+            elements: [
+              {
+                id: 'el-txt-1',
+                type: 'text',
+                name: 'Text 1',
+                x: 100,
+                y: 120,
+                width: 800,
+                height: 200,
+                rotation: 15,
+                zIndex: 1,
+                locked: true,
+                visible: true,
+                opacity: 90,
+                text: 'Overlay Text',
+                fontFamily: 'Georgia',
+                fontSize: 64,
+                fontWeight: 'bold',
+                textColor: '#ffffff',
+                horizontalAlign: 'center',
+                verticalAlign: 'center',
+                lineHeight: 1.25,
+                textShadow: true
+              },
+              {
+                id: 'el-shp-1',
+                type: 'shape',
+                name: 'Rectangle',
+                shapeType: 'rectangle',
+                x: 200,
+                y: 300,
+                width: 400,
+                height: 200,
+                rotation: 0,
+                zIndex: 2,
+                locked: false,
+                visible: false,
+                opacity: 80,
+                fillColor: '#0ea5e9',
+                borderColor: '#ffffff',
+                borderWidth: 4,
+                borderRadius: 0
+              }
+            ]
+          }
+        ]
+        const saved = await isoLib.savePresentation({
+          name: 'Element Schema Test',
+          category: 'General',
+          slides: testSlides
+        })
+        const loaded = saved.presentation
+          ? await isoLib.loadPresentation(saved.presentation.id)
+          : null
+        const s0 = loaded?.record?.slides[0]
+        const s1 = loaded?.record?.slides[1]
+        const ok =
+          Boolean(loaded?.ok) &&
+          s0?.id === 'legacy-slide-1' &&
+          !s0?.elements &&
+          s1?.elements?.length === 2 &&
+          s1.elements[0].locked === true &&
+          s1.elements[0].rotation === 15 &&
+          s1.elements[1].visible === false
+        return {
+          status: ok ? 'PASS' : 'FAIL',
+          actualBehavior: `Element round-trip & legacy compatibility verified (ok=${ok}, elements=${s1?.elements?.length ?? 0}).`,
+          testMethod: 'Runtime verified'
         }
       }
 

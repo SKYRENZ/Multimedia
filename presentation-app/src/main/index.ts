@@ -15,6 +15,7 @@ import { PresentationLibraryManager } from './PresentationLibraryManager'
 import { PresentationDeckTransferManager } from './PresentationDeckTransferManager'
 import { DiagnosticsManager } from './DiagnosticsManager'
 import { UpdateManager } from './UpdateManager'
+import { CompatibilityManager } from './CompatibilityManager'
 import { debugManager } from './DebugManager'
 import { IPC_CHANNELS } from '../shared/ipc'
 import type {
@@ -50,6 +51,7 @@ const deckTransferManager = new PresentationDeckTransferManager(
   pptxImportManager
 )
 const updateManager = new UpdateManager(settingsManager, presentationManager, () => mainWindow)
+const compatibilityManager = new CompatibilityManager()
 const diagnosticsManager = new DiagnosticsManager({
   songManager,
   presentationLibraryManager,
@@ -408,6 +410,21 @@ function registerIpcHandlers(): void {
     })
     ipcMain.handle(IPC_CHANNELS.DEBUG_CLEAR, () => {
       debugManager.clear()
+    })
+    ipcMain.handle(IPC_CHANNELS.COMPAT_GET_SNAPSHOT, () => {
+      return compatibilityManager.getSnapshot()
+    })
+    ipcMain.handle(IPC_CHANNELS.COMPAT_RUN_PREFLIGHT, () => {
+      return compatibilityManager.runLocalPreflight()
+    })
+    ipcMain.handle(IPC_CHANNELS.COMPAT_VALIDATE_DEPS, () => {
+      return compatibilityManager.validateDependencies()
+    })
+    ipcMain.handle(IPC_CHANNELS.COMPAT_REPAIR_LOCKFILE, () => {
+      return compatibilityManager.repairLockfile()
+    })
+    ipcMain.handle(IPC_CHANNELS.COMPAT_OPEN_CI_RESULTS, () => {
+      return compatibilityManager.openCiResults()
     })
   }
 
