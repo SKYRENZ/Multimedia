@@ -10,7 +10,7 @@ import type {
 import { formatShortcutCode } from '../hooks/useKeyboardShortcuts'
 import selahLogo from '../assets/selah-logo.png'
 
-export type AppView = 'presentation' | 'library' | 'songs' | 'bible' | 'media'
+export type AppView = 'presentation' | 'library' | 'songs' | 'bible' | 'media' | 'displays'
 
 interface TopToolbarProps {
   activeView: AppView
@@ -136,7 +136,8 @@ export function TopToolbar({
               { id: 'songs', label: 'Songs' },
               { id: 'bible', label: 'Bible' },
               { id: 'media', label: 'Media' },
-              { id: 'library', label: 'Library' }
+              { id: 'library', label: 'Library' },
+              { id: 'displays', label: 'Displays' }
             ] as { id: AppView; label: string }[]
           ).map((item) => (
             <button

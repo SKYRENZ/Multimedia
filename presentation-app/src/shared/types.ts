@@ -493,13 +493,29 @@ export interface DisplayBounds {
   height: number
 }
 
+export type DisplayOutputRole = 'audience' | 'stage' | 'operator' | 'unassigned'
+
+export interface DisplayCustomConfig {
+  key: string
+  customLabel: string
+  role: DisplayOutputRole
+  enabled: boolean
+  lastDisplayId?: number
+  lastLabel?: string
+  lastResolution?: string
+  lastSeenAt: number
+}
+
 export interface DisplayInfo {
   id: number
+  key: string
   label: string
   isPrimary: boolean
   bounds: DisplayBounds
   workArea: DisplayBounds
   scaleFactor: number
+  displayFrequency?: number
+  rotation?: number
 }
 
 export type OutputMode = 'normal' | 'black' | 'clear' | 'frozen'
@@ -527,6 +543,33 @@ export interface UpdatePreferences {
 export type SettingsTabId =
   'general' | 'presentation' | 'display' | 'shortcuts' | 'storage' | 'updates' | 'diagnostics'
 
+export type ModuleWindowId = 'songs' | 'bible'
+
+export interface SavedWindowBounds {
+  x?: number
+  y?: number
+  width: number
+  height: number
+}
+
+export interface ModuleWindowsState {
+  songs: boolean
+  bible: boolean
+}
+
+export type ModuleWindowAction =
+  | { type: 'song:add-to-presentation'; song: Song; splitOptions?: LyricsSplitOptions }
+  | { type: 'song:refresh-slides'; song: Song }
+  | {
+      type: 'song:regenerate-slides'
+      song: Song
+      splitOptions: LyricsSplitOptions
+      sectionId?: string
+    }
+  | { type: 'song:updated' }
+  | { type: 'bible:add-to-presentation'; slides: BibleSlide[] }
+  | { type: 'bible:quick-go-live'; slide: BibleSlide }
+
 export interface WorkspacePreferences {
   presentationMode: 'editor' | 'live'
   leftSidebarCollapsed: boolean
@@ -535,6 +578,10 @@ export interface WorkspacePreferences {
   rightSidebarWidth: number
   lastSettingsTab: SettingsTabId
   editorZoom: 'fit' | number
+  songsWindowDetached?: boolean
+  bibleWindowDetached?: boolean
+  songsWindowBounds?: SavedWindowBounds
+  bibleWindowBounds?: SavedWindowBounds
 }
 
 export interface AppSettings {
@@ -544,6 +591,7 @@ export interface AppSettings {
   clearBackgroundColor: string
   updates?: UpdatePreferences
   workspace?: WorkspacePreferences
+  displayConfigs?: Record<string, DisplayCustomConfig>
 }
 
 export interface StageDisplaySyncPayload {

@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import type { Slide, SlideType } from '@shared/types'
 import { SlideRenderer } from './SlideRenderer'
 
@@ -20,6 +20,7 @@ interface SlideThumbnailItemProps {
   index: number
   isSelected: boolean
   isLive: boolean
+  isNext: boolean
   isDragging: boolean
   dropPosition: DropPosition | null
   onSelect: (id: string) => void
@@ -35,6 +36,7 @@ const SlideThumbnailItem = memo(function SlideThumbnailItem({
   index,
   isSelected,
   isLive,
+  isNext,
   isDragging,
   dropPosition,
   onSelect,
@@ -51,10 +53,12 @@ const SlideThumbnailItem = memo(function SlideThumbnailItem({
     borderClass = 'border-sky-500 bg-sky-500/10'
   } else if (isLive) {
     borderClass = 'border-emerald-500 bg-emerald-500/10'
+  } else if (isNext) {
+    borderClass = 'border-amber-500/60 border-dashed bg-amber-500/5'
   }
 
   return (
-    <div className="relative">
+    <div className="relative" data-slide-id={slide.id}>
       {dropPosition === 'before' && (
         <div className="pointer-events-none absolute -top-1.5 right-0 left-0 z-10 h-0.5 rounded-full bg-sky-400" />
       )}
@@ -106,6 +110,11 @@ const SlideThumbnailItem = memo(function SlideThumbnailItem({
                 Live
               </span>
             )}
+            {isNext && !isLive && (
+              <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300">
+                Next
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -121,6 +130,7 @@ interface SlideSidebarProps {
   slides: Slide[]
   selectedSlideId: string | null
   liveSlideId: string | null
+  nextSlideId?: string | null
   collapsed?: boolean
   width?: number
   onToggleCollapse?: () => void
@@ -135,6 +145,7 @@ export function SlideSidebar({
   slides,
   selectedSlideId,
   liveSlideId,
+  nextSlideId = null,
   collapsed = false,
   width = 240,
   onToggleCollapse,
@@ -147,6 +158,17 @@ export function SlideSidebar({
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null)
   const [dropIndicator, setDropIndicator] = useState<DropIndicator | null>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
+  const listContainerRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    const targetId = liveSlideId ?? selectedSlideId
+    if (!targetId || collapsed || !listContainerRef.current) return
+    const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(targetId) : targetId
+    const el = listContainerRef.current.querySelector(`[data-slide-id="${escaped}"]`)
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+  }, [liveSlideId, selectedSlideId, collapsed])
 
   useEffect(() => {
     if (!contextMenu) return
@@ -272,6 +294,7 @@ export function SlideSidebar({
       </div>
 
       <div
+        ref={listContainerRef}
         className="flex-1 space-y-2.5 overflow-y-auto p-3"
         onDragLeave={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
@@ -291,6 +314,7 @@ export function SlideSidebar({
               index={index}
               isSelected={slide.id === selectedSlideId}
               isLive={slide.id === liveSlideId}
+              isNext={slide.id === nextSlideId}
               isDragging={draggedIndex === index}
               dropPosition={dropIndicator?.targetIndex === index ? dropIndicator.position : null}
               onSelect={onSelectSlide}

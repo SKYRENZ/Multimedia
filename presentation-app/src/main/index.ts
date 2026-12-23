@@ -16,12 +16,15 @@ import { PresentationDeckTransferManager } from './PresentationDeckTransferManag
 import { DiagnosticsManager } from './DiagnosticsManager'
 import { UpdateManager } from './UpdateManager'
 import { CompatibilityManager } from './CompatibilityManager'
+import { ModuleWindowManager } from './ModuleWindowManager'
 import { debugManager } from './DebugManager'
 import { IPC_CHANNELS } from '../shared/ipc'
 import type {
   AppSettings,
   LibraryImportMode,
   MediaAssetPatch,
+  ModuleWindowAction,
+  ModuleWindowId,
   OutputMode,
   SavePresentationInput,
   Slide,
@@ -52,6 +55,7 @@ const deckTransferManager = new PresentationDeckTransferManager(
 )
 const updateManager = new UpdateManager(settingsManager, presentationManager, () => mainWindow)
 const compatibilityManager = new CompatibilityManager()
+const moduleWindowManager = new ModuleWindowManager(() => mainWindow, settingsManager, icon)
 const diagnosticsManager = new DiagnosticsManager({
   songManager,
   presentationLibraryManager,
@@ -94,6 +98,7 @@ function createWindow(): void {
 
   mainWindow.on('closed', () => {
     mainWindow = null
+    moduleWindowManager.closeAll()
     presentationManager.stopPresentation()
     mediaManager.dispose()
   })
@@ -384,12 +389,46 @@ function registerIpcHandlers(): void {
     return songManager.getLoadResult()
   })
 
-  ipcMain.handle(IPC_CHANNELS.SONGS_SAVE, (_event, song: Song) => {
-    return songManager.saveSong(song)
+  ipcMain.handle(IPC_CHANNELS.SONGS_SAVE, async (event, song: Song) => {
+    const result = await songManager.saveSong(song)
+    if (
+      result.ok &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      event.sender !== mainWindow.webContents
+    ) {
+      moduleWindowManager.forwardAction({ type: 'song:updated' })
+    }
+    return result
   })
 
-  ipcMain.handle(IPC_CHANNELS.SONGS_DELETE, (_event, songId: string) => {
-    return songManager.deleteSong(songId)
+  ipcMain.handle(IPC_CHANNELS.SONGS_DELETE, async (event, songId: string) => {
+    const result = await songManager.deleteSong(songId)
+    if (
+      result.ok &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      event.sender !== mainWindow.webContents
+    ) {
+      moduleWindowManager.forwardAction({ type: 'song:updated' })
+    }
+    return result
+  })
+
+  ipcMain.handle(IPC_CHANNELS.MODULE_WINDOW_OPEN, (_event, id: ModuleWindowId) => {
+    return moduleWindowManager.open(id)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.MODULE_WINDOW_CLOSE, (_event, id: ModuleWindowId) => {
+    return moduleWindowManager.close(id)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.MODULE_WINDOW_GET_STATE, () => {
+    return moduleWindowManager.getState()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.MODULE_WINDOW_ACTION, (_event, action: ModuleWindowAction) => {
+    moduleWindowManager.forwardAction(action)
   })
 
   ipcMain.handle(IPC_CHANNELS.SONGS_DIAGNOSTICS, () => {
@@ -566,6 +605,7 @@ app.whenReady().then(async () => {
 })
 
 app.on('will-quit', () => {
+  moduleWindowManager.closeAll()
   updateManager.dispose()
   diagnosticsManager.dispose()
   presentationManager.dispose()

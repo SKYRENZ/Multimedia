@@ -58,14 +58,25 @@ export class DisplayManager {
     const isPrimary = display.id === primaryId
     const rawLabel = display.label?.trim()
     const label = rawLabel && rawLabel.length > 0 ? rawLabel : `Display ${index + 1}`
+    const frequency =
+      typeof display.displayFrequency === 'number' && display.displayFrequency > 0
+        ? Math.round(display.displayFrequency)
+        : undefined
+    const stableKey =
+      rawLabel && rawLabel.length > 0
+        ? `label:${rawLabel.toLowerCase()}|${display.bounds.width}x${display.bounds.height}@${display.scaleFactor}`
+        : `id:${display.id}|${display.bounds.width}x${display.bounds.height}`
 
     return {
       id: display.id,
+      key: stableKey,
       label,
       isPrimary,
       bounds: { ...display.bounds },
       workArea: { ...display.workArea },
-      scaleFactor: display.scaleFactor
+      scaleFactor: display.scaleFactor,
+      ...(frequency !== undefined ? { displayFrequency: frequency } : {}),
+      ...(typeof display.rotation === 'number' ? { rotation: display.rotation } : {})
     }
   }
 }

@@ -52,13 +52,17 @@ interface SongLibraryViewProps {
     splitOptions: LyricsSplitOptions,
     sectionId?: string
   ) => number
+  onPopOut?: () => void
+  isPopout?: boolean
 }
 
 export function SongLibraryView({
   hasGeneratedSlidesForSong,
   onAddToPresentation,
   onRefreshSongSlides,
-  onRegenerateSongSlides
+  onRegenerateSongSlides,
+  onPopOut,
+  isPopout = false
 }: SongLibraryViewProps): React.JSX.Element {
   const songs = useSongStore((s) => s.songs)
   const selectedSongId = useSongStore((s) => s.selectedSongId)
@@ -164,20 +168,32 @@ export function SongLibraryView({
       {/* LEFT: Song List & Search */}
       <aside className="flex w-72 shrink-0 flex-col border-r border-zinc-800 bg-zinc-900/70">
         <div className="space-y-2.5 border-b border-zinc-800 p-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-1.5">
             <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
               Songs ({songs.length})
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                setStatusMessage(null)
-                void createSong()
-              }}
-              className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-100 hover:bg-zinc-700"
-            >
-              + New Song
-            </button>
+            <div className="flex items-center gap-1">
+              {!isPopout && onPopOut && (
+                <button
+                  type="button"
+                  onClick={onPopOut}
+                  title="Open Songs in a separate window"
+                  className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700"
+                >
+                  ↗ Pop out
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusMessage(null)
+                  void createSong()
+                }}
+                className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-100 hover:bg-zinc-700"
+              >
+                + New Song
+              </button>
+            </div>
           </div>
 
           <input

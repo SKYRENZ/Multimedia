@@ -44,6 +44,9 @@ import { PresentationOutput } from './components/PresentationOutput'
 import { StageDisplayView } from './components/StageDisplayView'
 import { ExternalDisplayTestPattern } from './components/ExternalDisplayTestPattern'
 import { LiveOperatorView } from './components/LiveOperatorView'
+import { PopoutModuleWindow } from './components/PopoutModuleWindow'
+import { DisplaysView } from './components/DisplaysView'
+import type { DisplayCustomConfig, ModuleWindowsState } from '@shared/types'
 
 const DEFAULT_SHORTCUTS: ShortcutMap = {
   nextSlide: 'ArrowRight',
@@ -127,6 +130,10 @@ function OperatorApp(): React.JSX.Element {
   const flushLibraryPendingSave = usePresentationLibraryStore((s) => s.flushPendingSave)
 
   const [activeView, setActiveView] = useState<AppView>('presentation')
+  const [moduleWindows, setModuleWindows] = useState<ModuleWindowsState>({
+    songs: false,
+    bible: false
+  })
   const [displays, setDisplays] = useState<DisplayInfo[]>([])
   const [selectedDisplayId, setSelectedDisplayId] = useState<number | null>(null)
   const [liveSlideSnapshot, setLiveSlideSnapshot] = useState<Slide | null>(null)
@@ -363,6 +370,60 @@ function OperatorApp(): React.JSX.Element {
     addSlide(type, presentationStyle ?? defaultStyle)
   }
 
+  const handleUpdateDisplayConfig = useCallback(
+    (
+      key: string,
+      display: DisplayInfo | null,
+      patch: Partial<Pick<DisplayCustomConfig, 'customLabel' | 'role' | 'enabled'>>
+    ): void => {
+      const currentConfigs = settingsRef.current.displayConfigs ?? {}
+      const existing = currentConfigs[key]
+      const nextConfig: DisplayCustomConfig = {
+        key,
+        customLabel: patch.customLabel ?? existing?.customLabel ?? '',
+        role: patch.role ?? existing?.role ?? 'unassigned',
+        enabled: patch.enabled ?? existing?.enabled ?? true,
+        lastDisplayId: display?.id ?? existing?.lastDisplayId,
+        lastLabel: display?.label ?? existing?.lastLabel,
+        lastResolution: display
+          ? `${display.bounds.width}×${display.bounds.height}`
+          : existing?.lastResolution,
+        lastSeenAt: Date.now()
+      }
+      const nextDisplayConfigs = { ...currentConfigs, [key]: nextConfig }
+      setSettings((prev) => ({ ...prev, displayConfigs: nextDisplayConfigs }))
+      void window.api.updateSettings({ displayConfigs: nextDisplayConfigs }).then((updated) => {
+        setSettings(updated)
+      })
+    },
+    []
+  )
+
+  const handleRescanDisplays = useCallback(async (): Promise<void> => {
+    const nextDisplays = await window.api.getDisplays()
+    setDisplays(nextDisplays)
+  }, [])
+
+  const handleStartLiveOnDisplay = useCallback(
+    async (displayId: number): Promise<void> => {
+      const slideToPresent = selectedSlide ?? liveSlideSnapshot
+      if (!slideToPresent) {
+        setErrorMessage('Select a slide before starting presentation output.')
+        return
+      }
+      setErrorMessage(null)
+      setSelectedDisplayId(displayId)
+      const result = await window.api.startPresentation({ displayId, slide: slideToPresent })
+      applyMainState(result.state)
+      if (!result.ok) {
+        setErrorMessage(result.error)
+      } else {
+        setLiveSlide(slideToPresent.id)
+      }
+    },
+    [selectedSlide, liveSlideSnapshot, applyMainState, setLiveSlide]
+  )
+
   const handleSelectDisplay = (id: number): void => {
     setErrorMessage(null)
     setSelectedDisplayId(id)
@@ -530,6 +591,52 @@ function OperatorApp(): React.JSX.Element {
     onGoLive: handleGoLive,
     onEscapeMode: handleEscapeMode
   })
+
+  useEffect(() => {
+    let active = true
+    void window.api.getModuleWindowState().then((state) => {
+      if (active) setModuleWindows(state)
+    })
+    const unsubscribeState = window.api.onModuleWindowStateChanged((state) => {
+      if (active) setModuleWindows(state)
+    })
+    const unsubscribeAction = window.api.onModuleWindowAction((action) => {
+      if (!active) return
+      switch (action.type) {
+        case 'song:add-to-presentation':
+          handleAddSongToPresentation(action.song, action.splitOptions)
+          break
+        case 'song:refresh-slides':
+          refreshSongSlides(action.song, presentationStyle ?? defaultStyle)
+          break
+        case 'song:regenerate-slides':
+          handleRegenerateSongSlides(action.song, action.splitOptions, action.sectionId)
+          break
+        case 'song:updated':
+          void useSongStore.getState().loadSongs()
+          break
+        case 'bible:add-to-presentation':
+          handleAddBibleToPresentation(action.slides)
+          break
+        case 'bible:quick-go-live':
+          void handleQuickGoLiveBible(action.slide)
+          break
+      }
+    })
+    return () => {
+      active = false
+      unsubscribeState()
+      unsubscribeAction()
+    }
+  }, [
+    handleAddSongToPresentation,
+    handleRegenerateSongSlides,
+    handleAddBibleToPresentation,
+    handleQuickGoLiveBible,
+    refreshSongSlides,
+    presentationStyle,
+    defaultStyle
+  ])
 
   const canGoPrevious = isLive ? liveIndex > 0 : selectedIndex > 0
   const canGoNext = isLive
@@ -727,6 +834,11 @@ function OperatorApp(): React.JSX.Element {
               slides={slides}
               selectedSlideId={selectedSlideId}
               liveSlideId={isLive ? liveSlideId : null}
+              nextSlideId={
+                isLive && liveIndex >= 0 && liveIndex + 1 < slides.length
+                  ? slides[liveIndex + 1].id
+                  : null
+              }
               collapsed={workspacePrefs.leftSidebarCollapsed}
               width={workspacePrefs.leftSidebarWidth}
               onToggleCollapse={() =>
@@ -742,6 +854,7 @@ function OperatorApp(): React.JSX.Element {
             />
             <LiveOperatorView
               liveSlide={liveSlideSnapshot}
+              liveSlideNumber={isLive && liveIndex >= 0 ? liveIndex + 1 : null}
               previewSlide={selectedSlide}
               nextSlide={
                 liveIndex >= 0 && liveIndex + 1 < slides.length
@@ -750,6 +863,14 @@ function OperatorApp(): React.JSX.Element {
                     ? slides[selectedIndex + 1]
                     : null
               }
+              nextSlideNumber={
+                liveIndex >= 0 && liveIndex + 1 < slides.length
+                  ? liveIndex + 2
+                  : selectedIndex >= 0 && selectedIndex + 1 < slides.length
+                    ? selectedIndex + 2
+                    : null
+              }
+              totalSlides={slides.length}
               isLive={isLive}
               outputMode={outputMode}
               canGoPrevious={canGoPrevious}
@@ -758,9 +879,12 @@ function OperatorApp(): React.JSX.Element {
               onPrevious={handlePrevious}
               onNext={handleNext}
               onGoLive={handleGoLive}
+              onDirectGoLiveSlide={(slide) => {
+                if (isLive) pushLiveSlide(slide)
+              }}
+              onSelectSlide={selectSlide}
+              onStopPresentation={() => void handleStop()}
               onToggleOutputMode={handleToggleOutputMode}
-              onOpenSongs={() => setActiveView('songs')}
-              onOpenBible={() => setActiveView('bible')}
               onSwitchToEditor={() => void updateWorkspacePrefs({ presentationMode: 'editor' })}
             />
           </main>
@@ -894,16 +1018,104 @@ function OperatorApp(): React.JSX.Element {
           }}
         />
       ) : activeView === 'songs' ? (
-        <SongLibraryView
-          hasGeneratedSlidesForSong={hasGeneratedSlidesForSong}
-          onAddToPresentation={handleAddSongToPresentation}
-          onRefreshSongSlides={(song) => refreshSongSlides(song, presentationStyle ?? defaultStyle)}
-          onRegenerateSongSlides={handleRegenerateSongSlides}
-        />
+        moduleWindows.songs ? (
+          <section className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 bg-zinc-950 p-6 text-center">
+            <div className="max-w-md space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/80 p-6">
+              <h2 className="text-base font-semibold text-zinc-100">
+                Songs is open in a separate window
+              </h2>
+              <p className="text-xs text-zinc-400">
+                You can keep using Songs independently alongside Presentation or Live Mode without
+                interrupting your live output.
+              </p>
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void window.api.openModuleWindow('songs').then(setModuleWindows)}
+                  className="cursor-pointer rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+                >
+                  Focus Songs Window
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void window.api.closeModuleWindow('songs').then(setModuleWindows)}
+                  className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+                >
+                  Open in Main Window
+                </button>
+              </div>
+            </div>
+          </section>
+        ) : (
+          <SongLibraryView
+            hasGeneratedSlidesForSong={hasGeneratedSlidesForSong}
+            onAddToPresentation={handleAddSongToPresentation}
+            onRefreshSongSlides={(song) =>
+              refreshSongSlides(song, presentationStyle ?? defaultStyle)
+            }
+            onRegenerateSongSlides={handleRegenerateSongSlides}
+            onPopOut={() => void window.api.openModuleWindow('songs').then(setModuleWindows)}
+          />
+        )
       ) : activeView === 'bible' ? (
-        <BibleView
-          onAddToPresentation={handleAddBibleToPresentation}
-          onQuickGoLive={handleQuickGoLiveBible}
+        moduleWindows.bible ? (
+          <section className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 bg-zinc-950 p-6 text-center">
+            <div className="max-w-md space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/80 p-6">
+              <h2 className="text-base font-semibold text-zinc-100">
+                Bible is open in a separate window
+              </h2>
+              <p className="text-xs text-zinc-400">
+                You can browse Scripture and send verses to Live Output independently without
+                interrupting your presentation.
+              </p>
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void window.api.openModuleWindow('bible').then(setModuleWindows)}
+                  className="cursor-pointer rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+                >
+                  Focus Bible Window
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void window.api.closeModuleWindow('bible').then(setModuleWindows)}
+                  className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+                >
+                  Open in Main Window
+                </button>
+              </div>
+            </div>
+          </section>
+        ) : (
+          <BibleView
+            onAddToPresentation={handleAddBibleToPresentation}
+            onQuickGoLive={handleQuickGoLiveBible}
+            onPopOut={() => void window.api.openModuleWindow('bible').then(setModuleWindows)}
+          />
+        )
+      ) : activeView === 'displays' ? (
+        <DisplaysView
+          displays={displays}
+          displayConfigs={settings.displayConfigs ?? {}}
+          selectedDisplayId={selectedDisplayId}
+          isLive={isLive}
+          liveSlide={liveSlideSnapshot}
+          nextSlide={
+            liveIndex >= 0 && liveIndex + 1 < slides.length
+              ? slides[liveIndex + 1]
+              : selectedIndex >= 0 && selectedIndex + 1 < slides.length
+                ? slides[selectedIndex + 1]
+                : null
+          }
+          outputMode={outputMode}
+          connectionStatus={connectionStatus}
+          clearBackgroundColor={settings.clearBackgroundColor}
+          onSelectOutputDisplay={handleSelectDisplay}
+          onUpdateDisplayConfig={handleUpdateDisplayConfig}
+          onRescanDisplays={handleRescanDisplays}
+          onOpenStageDisplay={() => void window.api.openStageDisplay()}
+          onStartLiveOnDisplay={(displayId) => void handleStartLiveOnDisplay(displayId)}
+          onStopLive={() => void handleStop()}
         />
       ) : (
         <MediaLibraryView
@@ -1213,6 +1425,8 @@ function App(): React.JSX.Element {
   if (mode === 'presentation') return <PresentationOutput />
   if (mode === 'stage-display') return <StageDisplayView />
   if (mode === 'display-test') return <ExternalDisplayTestPattern />
+  if (mode === 'songs') return <PopoutModuleWindow moduleId="songs" />
+  if (mode === 'bible') return <PopoutModuleWindow moduleId="bible" />
   return <OperatorApp />
 }
 

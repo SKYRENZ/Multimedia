@@ -40,11 +40,15 @@ function HighlightQuery({ text, query }: HighlightQueryProps): React.JSX.Element
 interface BibleViewProps {
   onAddToPresentation: (slides: BibleSlide[]) => void
   onQuickGoLive: (slide: BibleSlide) => void
+  onPopOut?: () => void
+  isPopout?: boolean
 }
 
 export function BibleView({
   onAddToPresentation,
-  onQuickGoLive
+  onQuickGoLive,
+  onPopOut,
+  isPopout = false
 }: BibleViewProps): React.JSX.Element {
   const translations = useBibleStore((s) => s.translations)
   const selectedTranslationId = useBibleStore((s) => s.selectedTranslationId)
@@ -195,11 +199,23 @@ export function BibleView({
           </button>
         </form>
 
-        {selectedTranslation && (
-          <span className="ml-auto text-[11px] text-zinc-500" title={selectedTranslation.license}>
-            {selectedTranslation.edition} · Public Domain
-          </span>
-        )}
+        <div className="ml-auto flex items-center gap-2">
+          {selectedTranslation && (
+            <span className="text-[11px] text-zinc-500" title={selectedTranslation.license}>
+              {selectedTranslation.edition} · Public Domain
+            </span>
+          )}
+          {!isPopout && onPopOut && (
+            <button
+              type="button"
+              onClick={onPopOut}
+              title="Open Bible in a separate window"
+              className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700"
+            >
+              ↗ Open in New Window
+            </button>
+          )}
+        </div>
       </div>
 
       {errorMessage && (

@@ -9,6 +9,7 @@ interface StatusBarProps {
   connectionStatus: OutputConnectionStatus
   liveSlideNumber: number | null
   totalSlides: number
+  presentationResolution?: string
 }
 
 function formatOutputMode(mode: OutputMode): string {
@@ -32,7 +33,8 @@ export function StatusBar({
   outputMode,
   connectionStatus,
   liveSlideNumber,
-  totalSlides
+  totalSlides,
+  presentationResolution = '1920×1080'
 }: StatusBarProps): React.JSX.Element {
   const debugOpen = useDebugStore((s) => s.isOpen)
   const setDebugOpen = useDebugStore((s) => s.setOpen)
@@ -45,23 +47,33 @@ export function StatusBar({
           Displays: <strong className="font-medium text-zinc-200">{displays.length}</strong>
         </span>
 
+        <span className="hidden text-zinc-700 sm:inline">|</span>
+
+        <span className="hidden sm:inline">
+          Canvas: <strong className="font-medium text-zinc-300">{presentationResolution}</strong>
+        </span>
+
         <span className="text-zinc-700">|</span>
 
         <span>
           Output:{' '}
           {selectedDisplay ? (
             <strong className="font-medium text-zinc-200">
-              {selectedDisplay.label} ({selectedDisplay.bounds.width}x
+              {selectedDisplay.label} ({selectedDisplay.bounds.width}×
               {selectedDisplay.bounds.height})
             </strong>
           ) : (
             <span className="text-zinc-500">None</span>
           )}
-          {connectionStatus === 'disconnected' && (
+          {connectionStatus === 'disconnected' ? (
             <span className="ml-1.5 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
               DISCONNECTED
             </span>
-          )}
+          ) : connectionStatus === 'connected' ? (
+            <span className="ml-1.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+              CONNECTED
+            </span>
+          ) : null}
         </span>
       </div>
 
@@ -85,12 +97,13 @@ export function StatusBar({
               </strong>
             </span>
             <span className="text-zinc-700">|</span>
-            <span className="font-medium text-zinc-200">
-              Slide: {liveSlideNumber !== null ? liveSlideNumber : '—'} / {totalSlides}
-            </span>
-            <span className="text-zinc-700">|</span>
           </>
         )}
+
+        <span className="font-medium text-zinc-200">
+          Slide: {isLive && liveSlideNumber !== null ? liveSlideNumber : '—'} / {totalSlides}
+        </span>
+        <span className="text-zinc-700">|</span>
 
         <div className="flex items-center gap-2">
           <span className={`h-2 w-2 rounded-full ${isLive ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
