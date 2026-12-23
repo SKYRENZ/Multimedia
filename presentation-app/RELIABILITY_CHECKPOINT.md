@@ -19,25 +19,25 @@ Iteration: RC.1
 
 All runtime tests below were executed in isolated Electron main-process runs (`test-userdata`, `test-faildata`, `test-fixtures`), never modifying operator data.
 
-| Test | Expected | Actual | Result |
-| --- | --- | --- | --- |
-| Song create, edit, backup (`songs.bak.json`) | Song saves, edits persist, backup created | `song-rc1-001` saved & edited, `songs.bak.json` (524 B) | PASS |
-| Presentation save, duplicate, rename, delete | Deck CRUD updates catalog & disk files | All 4 operations succeeded and persisted | PASS |
-| Presentation media reference protection | Deleting asset used by saved deck is blocked | Blocked with reference error | PASS |
-| Media import & cache clear | Imported PNG exists on disk; cache clear keeps original | `584ef698-...png` intact after `clearThumbnailCache` | PASS |
-| Theme preset save & set default | Preset & `defaultStyle` persist to `themes.json` | Preset saved and marked default | PASS |
-| Settings update | `clearBackgroundColor` persists to `settings.json` | `#123456` persisted | PASS |
-| Active deck save | `active-deck.json` written with slide list | 946 B written | PASS |
-| `.selah` merge & SHA-256 rejection | Duplicate reused; bad SHA-256 rejected | `reusedDuplicates=1`; bad archive rejected | PASS |
-| `.selahdeck` import & asset reuse | Imports deck and reuses matching SHA-256 asset | `reused=1`, new deck ID created | PASS |
-| Process restart verification (2nd Electron process) | Songs, decks (order, IDs, transitions, formatting, media ref), themes, settings, media, active deck persist | 6/6 restart checks passed | PASS |
-| Corrupted `songs.json` protection | Preserves file on disk, status `corrupted`, blocks writes | Preserved & blocked | PASS |
-| Corrupted `themes.json` protection | Preserves file on disk, blocks destructive writes | Fixed (previously overwrote with defaults); now preserved | PASS |
-| Corrupted `presentations/library/catalog.json` | Preserves file on disk, status `corrupted`, blocks writes | Preserved & blocked | PASS |
-| Corrupted `media/catalog.json` protection | Preserves file on disk, blocks writes | Fixed (previously overwrote with empty catalog); now preserved | PASS |
-| Corrupted `active-deck.json` backup recovery | Recovers slides from `active-deck.bak.json` | Fixed (previously returned `[]`); now recovers | PASS |
-| Full `.pptx` LibreOffice conversion persistence | Convert real `.pptx`, verify aspect ratio & restart | Not executed (requires interactive dialog / sample `.pptx`) | NOT TESTED |
-| `ENOSPC` / disk-full & OS permission lock | Safe failure and preservation on disk-full / `EACCES` | Not simulated at OS level | NOT TESTED |
+| Test                                                | Expected                                                                                                    | Actual                                                         | Result     |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ---------- |
+| Song create, edit, backup (`songs.bak.json`)        | Song saves, edits persist, backup created                                                                   | `song-rc1-001` saved & edited, `songs.bak.json` (524 B)        | PASS       |
+| Presentation save, duplicate, rename, delete        | Deck CRUD updates catalog & disk files                                                                      | All 4 operations succeeded and persisted                       | PASS       |
+| Presentation media reference protection             | Deleting asset used by saved deck is blocked                                                                | Blocked with reference error                                   | PASS       |
+| Media import & cache clear                          | Imported PNG exists on disk; cache clear keeps original                                                     | `584ef698-...png` intact after `clearThumbnailCache`           | PASS       |
+| Theme preset save & set default                     | Preset & `defaultStyle` persist to `themes.json`                                                            | Preset saved and marked default                                | PASS       |
+| Settings update                                     | `clearBackgroundColor` persists to `settings.json`                                                          | `#123456` persisted                                            | PASS       |
+| Active deck save                                    | `active-deck.json` written with slide list                                                                  | 946 B written                                                  | PASS       |
+| `.selah` merge & SHA-256 rejection                  | Duplicate reused; bad SHA-256 rejected                                                                      | `reusedDuplicates=1`; bad archive rejected                     | PASS       |
+| `.selahdeck` import & asset reuse                   | Imports deck and reuses matching SHA-256 asset                                                              | `reused=1`, new deck ID created                                | PASS       |
+| Process restart verification (2nd Electron process) | Songs, decks (order, IDs, transitions, formatting, media ref), themes, settings, media, active deck persist | 6/6 restart checks passed                                      | PASS       |
+| Corrupted `songs.json` protection                   | Preserves file on disk, status `corrupted`, blocks writes                                                   | Preserved & blocked                                            | PASS       |
+| Corrupted `themes.json` protection                  | Preserves file on disk, blocks destructive writes                                                           | Fixed (previously overwrote with defaults); now preserved      | PASS       |
+| Corrupted `presentations/library/catalog.json`      | Preserves file on disk, status `corrupted`, blocks writes                                                   | Preserved & blocked                                            | PASS       |
+| Corrupted `media/catalog.json` protection           | Preserves file on disk, blocks writes                                                                       | Fixed (previously overwrote with empty catalog); now preserved | PASS       |
+| Corrupted `active-deck.json` backup recovery        | Recovers slides from `active-deck.bak.json`                                                                 | Fixed (previously returned `[]`); now recovers                 | PASS       |
+| Full `.pptx` LibreOffice conversion persistence     | Convert real `.pptx`, verify aspect ratio & restart                                                         | Not executed (requires interactive dialog / sample `.pptx`)    | NOT TESTED |
+| `ENOSPC` / disk-full & OS permission lock           | Safe failure and preservation on disk-full / `EACCES`                                                       | Not simulated at OS level                                      | NOT TESTED |
 
 ## === DATA PROTECTION ===
 
