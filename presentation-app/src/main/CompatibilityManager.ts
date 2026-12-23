@@ -67,7 +67,7 @@ export class CompatibilityManager {
       issues: string[]
     }
     try {
-      depRes = await runNodeScriptJson(cwd, join('scripts', 'validate-deps.mjs'))
+      depRes = await runNodeScriptJson(cwd, join('scripts', 'validate-deps.mjs'), ['--ci-check'])
     } catch (err) {
       const stdout = (err as { stdout?: string })?.stdout
       if (stdout) {

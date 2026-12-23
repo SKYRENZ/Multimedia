@@ -12,6 +12,7 @@ const asJson = args.includes('--json')
 const pkgPath = join(targetDir, 'package.json')
 const lockPath = join(targetDir, 'package-lock.json')
 const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm'
+const npxBin = process.platform === 'win32' ? 'npx.cmd' : 'npx'
 
 if (!existsSync(pkgPath)) {
   const msg = `Cannot repair: missing package.json in ${targetDir}`
@@ -29,14 +30,20 @@ if (existsSync(lockPath)) {
 }
 
 try {
-  execFileSync(npmBin, ['install', '--package-lock-only', '--ignore-scripts'], {
-    cwd: targetDir,
-    encoding: 'utf8',
-    shell: process.platform === 'win32',
-    stdio: 'pipe'
-  })
+  // Use npm@10.9.2 so bundled optional @emnapi/* entries required by GitHub Actions (Node 22 / npm 10)
+  // are preserved in package-lock.json even when local development runs npm 11.x.
+  execFileSync(
+    npxBin,
+    ['--yes', 'npm@10.9.2', 'install', '--package-lock-only', '--ignore-scripts'],
+    {
+      cwd: targetDir,
+      encoding: 'utf8',
+      shell: process.platform === 'win32',
+      stdio: 'pipe'
+    }
+  )
 
-  execFileSync(npmBin, ['ci', '--dry-run'], {
+  execFileSync(npmBin, ['ci', '--dry-run', '--ignore-scripts'], {
     cwd: targetDir,
     encoding: 'utf8',
     shell: process.platform === 'win32',
