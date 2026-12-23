@@ -150,6 +150,12 @@ interface SlideStoreState {
   addSlides: (newSlides: Slide[]) => void
   replaceSlides: (newSlides: Slide[], presentationStyle?: SlideStyle | null) => void
   refreshSongSlides: (song: Song, fallbackStyle?: SlideStyle) => number
+  regenerateSongSlides: (params: {
+    song: Song
+    generatedSlides: TextSlide[]
+    sectionId?: string
+  }) => number
+  splitSlideIntoMultiple: (slideId: string, chunks: string[]) => number
   applyStyleToSlides: (params: {
     scope: 'song' | 'presentation'
     style: SlideStyle
@@ -300,11 +306,13 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
         if (!section) {
           return slide
         }
-        let nextSlide: TextSlide = { ...slide, text: section.lyrics }
+        // Preserve custom Phase 9 elements and only overwrite text directly for unsplit slides
+        const shouldUpdateText = !slide.source.totalParts || slide.source.totalParts <= 1
+        let nextSlide: TextSlide = shouldUpdateText ? { ...slide, text: section.lyrics } : slide
         if (effectiveStyle && !slide.hasCustomStyleOverride) {
           const styled = applyStyleToSlide(nextSlide, effectiveStyle, false)
           if (styled.type === 'text') {
-            nextSlide = styled
+            nextSlide = { ...styled, elements: slide.elements }
           }
         }
         if (JSON.stringify(nextSlide) !== JSON.stringify(slide)) {
@@ -315,6 +323,85 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
     }))
 
     return updatedCount
+  },
+
+  regenerateSongSlides: ({ song, generatedSlides, sectionId }) => {
+    const currentSlides = get().slides
+    const isTarget = (s: Slide): boolean =>
+      s.type === 'text' &&
+      s.source?.songId === song.id &&
+      (sectionId ? s.source.sectionId === sectionId : true)
+
+    const replacement = sectionId
+      ? generatedSlides.filter((g) => g.source?.sectionId === sectionId)
+      : generatedSlides
+
+    const firstIdx = currentSlides.findIndex(isTarget)
+    if (firstIdx === -1) return 0
+
+    const nextSlides: Slide[] = []
+    let inserted = false
+    for (const s of currentSlides) {
+      if (isTarget(s)) {
+        if (!inserted) {
+          nextSlides.push(...replacement)
+          inserted = true
+        }
+      } else {
+        nextSlides.push(s)
+      }
+    }
+
+    set((state) => ({
+      historyPast: [
+        ...state.historyPast.slice(-(MAX_ELEMENT_HISTORY - 1)),
+        cloneSlidesForHistory(state.slides)
+      ],
+      historyFuture: [],
+      slides: nextSlides,
+      selectedSlideId: replacement[0]?.id ?? state.selectedSlideId,
+      selectedElementIds: [],
+      editingElementId: null
+    }))
+    return replacement.length
+  },
+
+  splitSlideIntoMultiple: (slideId: string, chunks: string[]) => {
+    if (chunks.length <= 1) return 0
+    const { slides } = get()
+    const idx = slides.findIndex((s) => s.id === slideId)
+    if (idx === -1) return 0
+    const orig = slides[idx]
+    if (orig.type !== 'text' && orig.type !== 'bible') return 0
+
+    const newSlides: Slide[] = chunks.map((chunk, partIdx) => ({
+      ...structuredClone(orig),
+      id: partIdx === 0 ? orig.id : crypto.randomUUID(),
+      text: chunk,
+      ...(orig.type === 'text' && orig.source
+        ? {
+            source: {
+              ...orig.source,
+              partIndex: partIdx,
+              totalParts: chunks.length
+            }
+          }
+        : {}),
+      ...(partIdx > 0 && orig.elements ? { elements: undefined } : {})
+    }))
+
+    const nextSlides = [...slides]
+    nextSlides.splice(idx, 1, ...newSlides)
+    set((state) => ({
+      historyPast: [
+        ...state.historyPast.slice(-(MAX_ELEMENT_HISTORY - 1)),
+        cloneSlidesForHistory(state.slides)
+      ],
+      historyFuture: [],
+      slides: nextSlides,
+      selectedSlideId: newSlides[0].id
+    }))
+    return newSlides.length
   },
 
   applyStyleToSlides: ({ scope, style, songId, overwriteOverrides = false }) => {

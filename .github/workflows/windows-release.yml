@@ -80,18 +80,38 @@ jobs:
           npx prettier --check .
           npm run build
 
+      - name: Clean stale Windows release directory
+        shell: pwsh
+        run: |
+          if (Test-Path "release") {
+            for ($i = 1; $i -le 5; $i++) {
+              try {
+                Remove-Item -Recurse -Force "release" -ErrorAction Stop
+                break
+              } catch {
+                if ($i -eq 5) { throw }
+                Write-Host "Retry $i/5 cleaning release directory: $($_.Exception.Message)"
+                Start-Sleep -Seconds 2
+              }
+            }
+          }
+
       - name: Package Windows NSIS & Portable (non-publishing)
         env:
           SIGNING_CERT_LINK: ${{ secrets.WIN_CSC_LINK }}
           SIGNING_CERT_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         shell: pwsh
         run: |
+          Remove-Item Env:CSC_LINK -ErrorAction SilentlyContinue
+          Remove-Item Env:CSC_KEY_PASSWORD -ErrorAction SilentlyContinue
+          Remove-Item Env:WIN_CSC_LINK -ErrorAction SilentlyContinue
+          Remove-Item Env:WIN_CSC_KEY_PASSWORD -ErrorAction SilentlyContinue
           if ($env:SIGNING_CERT_LINK -and $env:SIGNING_CERT_PASSWORD) {
             Write-Host "Windows signing credentials detected: signing verification build."
             $env:CSC_LINK = $env:SIGNING_CERT_LINK
             $env:CSC_KEY_PASSWORD = $env:SIGNING_CERT_PASSWORD
           } else {
-            Write-Warning "WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD not configured. Building unsigned verification artifacts (auto-update signature verification requires signed releases)."
+            Write-Host "No Windows code signing credentials configured (WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD): building unsigned verification artifacts."
           }
           npx electron-builder --win nsis portable --publish never
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -120,6 +140,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: SELAH-Windows-x64-${{ steps.version.outputs.version }}
+          if-no-files-found: error
           path: |
             presentation-app/release/windows/SELAH-Setup-*.exe
             presentation-app/release/windows/SELAH-Setup-*.exe.blockmap
@@ -192,6 +213,22 @@ jobs:
           npm run lint
           npx prettier --check .
           npm run build
+
+      - name: Clean stale Windows release directory
+        shell: pwsh
+        run: |
+          if (Test-Path "release") {
+            for ($i = 1; $i -le 5; $i++) {
+              try {
+                Remove-Item -Recurse -Force "release" -ErrorAction Stop
+                break
+              } catch {
+                if ($i -eq 5) { throw }
+                Write-Host "Retry $i/5 cleaning release directory: $($_.Exception.Message)"
+                Start-Sleep -Seconds 2
+              }
+            }
+          }
 
       - name: Build, Sign, and Publish Windows Draft Release
         env:

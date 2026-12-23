@@ -2,7 +2,7 @@ import { app } from 'electron'
 import { randomUUID } from 'crypto'
 import { copyFile, mkdir, readFile, rename, stat, unlink, writeFile } from 'fs/promises'
 import { join } from 'path'
-import type { SlideStyle, StylePreset, ThemeCatalogSnapshot } from '../shared/types'
+import type { SlideStyle, SlideTemplate, StylePreset, ThemeCatalogSnapshot } from '../shared/types'
 
 export function createDefaultSlideStyle(): SlideStyle {
   return {
@@ -108,11 +108,145 @@ function createStarterPresets(): StylePreset[] {
 /**
  * Persists global default SlideStyle and reusable StylePresets in userData/themes/themes.json.
  */
+function createBuiltInTemplates(): SlideTemplate[] {
+  const now = Date.now()
+  const base = createDefaultSlideStyle()
+  return [
+    {
+      id: 'template-center-worship',
+      name: 'Center Worship',
+      category: 'lyrics',
+      description: 'Centered text with large readable typography and balanced line spacing.',
+      isBuiltIn: true,
+      createdAt: now,
+      updatedAt: now,
+      style: {
+        ...base,
+        fontFamily: 'Georgia',
+        fontSize: 80,
+        fontWeight: 'bold',
+        textColor: '#ffffff',
+        horizontalAlign: 'center',
+        verticalAlign: 'center',
+        lineHeight: 1.3,
+        textShadow: true,
+        marginX: 112,
+        marginY: 96,
+        maxWidthPercent: 92,
+        background: { ...base.background, color: '#0f172a' }
+      }
+    },
+    {
+      id: 'template-lower-third',
+      name: 'Lower Third',
+      category: 'lyrics',
+      description: 'Bottom-positioned lyrics for visually rich photo or video backgrounds.',
+      isBuiltIn: true,
+      createdAt: now,
+      updatedAt: now,
+      style: {
+        ...base,
+        fontFamily: 'Arial',
+        fontSize: 60,
+        fontWeight: 'bold',
+        textColor: '#ffffff',
+        horizontalAlign: 'center',
+        verticalAlign: 'bottom',
+        lineHeight: 1.25,
+        textShadow: true,
+        marginX: 120,
+        marginY: 72,
+        maxWidthPercent: 90,
+        background: {
+          ...base.background,
+          color: '#09090b',
+          overlay: { enabled: true, color: '#000000', opacity: 45 }
+        }
+      }
+    },
+    {
+      id: 'template-minimal',
+      name: 'Minimal',
+      category: 'lyrics',
+      description: 'Clean, uncluttered typography focused on readability.',
+      isBuiltIn: true,
+      createdAt: now,
+      updatedAt: now,
+      style: {
+        ...base,
+        fontFamily: 'Arial',
+        fontSize: 68,
+        fontWeight: 'normal',
+        textColor: '#f4f4f5',
+        horizontalAlign: 'center',
+        verticalAlign: 'center',
+        lineHeight: 1.35,
+        textShadow: false,
+        marginX: 128,
+        marginY: 96,
+        maxWidthPercent: 86,
+        background: { ...base.background, color: '#09090b' }
+      }
+    },
+    {
+      id: 'template-scripture',
+      name: 'Scripture',
+      category: 'scripture',
+      description: 'Dedicated Bible layout with prominent verse text and reference.',
+      isBuiltIn: true,
+      createdAt: now,
+      updatedAt: now,
+      showReference: true,
+      showTranslation: true,
+      style: {
+        ...base,
+        fontFamily: 'Georgia',
+        fontSize: 58,
+        fontWeight: 'normal',
+        textColor: '#f8fafc',
+        horizontalAlign: 'left',
+        verticalAlign: 'center',
+        lineHeight: 1.35,
+        textShadow: true,
+        marginX: 140,
+        marginY: 100,
+        maxWidthPercent: 90,
+        background: { ...base.background, color: '#0c1220' }
+      }
+    },
+    {
+      id: 'template-youth',
+      name: 'Youth',
+      category: 'lyrics',
+      description: 'Expressive bold typography suited for youth services and announcements.',
+      isBuiltIn: true,
+      createdAt: now,
+      updatedAt: now,
+      style: {
+        ...base,
+        fontFamily: 'Verdana',
+        fontSize: 84,
+        fontWeight: 'bold',
+        textColor: '#fef08a',
+        horizontalAlign: 'left',
+        verticalAlign: 'center',
+        lineHeight: 1.2,
+        textShadow: true,
+        marginX: 112,
+        marginY: 88,
+        maxWidthPercent: 92,
+        background: { ...base.background, color: '#1e1b4b' }
+      }
+    }
+  ]
+}
+
 export class ThemeManager {
   private themesDir = ''
   private themesPath = ''
   private backupPath = ''
   private presets: StylePreset[] = []
+  private templates: SlideTemplate[] = createBuiltInTemplates()
   private defaultStyle: SlideStyle = createDefaultSlideStyle()
   private writeBlocked = false
   private writeQueue: Promise<void> = Promise.resolve()
@@ -145,8 +279,53 @@ export class ThemeManager {
           ...this.defaultStyle.background,
           overlay: { ...this.defaultStyle.background.overlay }
         }
-      }
+      },
+      templates: this.templates.map((t) => ({
+        ...t,
+        style: {
+          ...t.style,
+          background: { ...t.style.background, overlay: { ...t.style.background.overlay } }
+        }
+      }))
     }
+  }
+
+  public async saveTemplate(params: {
+    name: string
+    category: 'lyrics' | 'scripture'
+    description?: string
+    style: SlideStyle
+    showReference?: boolean
+    showTranslation?: boolean
+  }): Promise<ThemeCatalogSnapshot> {
+    const now = Date.now()
+    const template: SlideTemplate = {
+      id: randomUUID(),
+      name: params.name.trim() || 'Custom Template',
+      category: params.category,
+      description: params.description?.trim() || 'Custom reusable slide layout.',
+      isBuiltIn: false,
+      style: {
+        ...params.style,
+        background: {
+          ...params.style.background,
+          overlay: { ...params.style.background.overlay }
+        }
+      },
+      ...(params.showReference !== undefined ? { showReference: params.showReference } : {}),
+      ...(params.showTranslation !== undefined ? { showTranslation: params.showTranslation } : {}),
+      createdAt: now,
+      updatedAt: now
+    }
+    this.templates.unshift(template)
+    await this.persistThemes()
+    return this.getCatalog()
+  }
+
+  public async deleteTemplate(templateId: string): Promise<ThemeCatalogSnapshot> {
+    this.templates = this.templates.filter((t) => t.id !== templateId || t.isBuiltIn)
+    await this.persistThemes()
+    return this.getCatalog()
   }
 
   public async savePreset(name: string, style: SlideStyle): Promise<ThemeCatalogSnapshot> {
@@ -226,6 +405,12 @@ export class ThemeManager {
       const def = this.presets.find((p) => p.isDefault) ?? this.presets[0]
       this.defaultStyle = def ? def.style : createDefaultSlideStyle()
     }
+    const builtIn = createBuiltInTemplates()
+    const builtInIds = new Set(builtIn.map((t) => t.id))
+    const customTemplates = Array.isArray(parsed.templates)
+      ? parsed.templates.filter((t) => t && !t.isBuiltIn && !builtInIds.has(t.id))
+      : []
+    this.templates = [...customTemplates, ...builtIn]
     return true
   }
 
@@ -298,7 +483,11 @@ export class ThemeManager {
       }
 
       const serialized = JSON.stringify(
-        { presets: this.presets, defaultStyle: this.defaultStyle },
+        {
+          presets: this.presets,
+          defaultStyle: this.defaultStyle,
+          templates: this.templates.filter((t) => !t.isBuiltIn)
+        },
         null,
         2
       )

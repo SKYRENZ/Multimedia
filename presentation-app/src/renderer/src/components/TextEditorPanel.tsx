@@ -7,6 +7,8 @@ import type {
 } from '@shared/types'
 import type { TextSlidePatch } from '../store/slideStore'
 import { ColorControl } from './ColorControl'
+import { computeAutoFitFontSize, measureTextBlockOverflow } from '../utils/textMeasure'
+import { splitSectionLyrics, DEFAULT_LYRICS_SPLIT_OPTIONS } from '../utils/songSlides'
 
 const FONT_FAMILIES: FontFamily[] = ['Arial', 'Georgia', 'Times New Roman', 'Verdana', 'Tahoma']
 
@@ -18,15 +20,34 @@ interface TextEditorPanelProps {
   slide: TextSlide
   isOverflowing: boolean
   onUpdate: (patch: TextSlidePatch) => void
+  onSplitSlide?: (chunks: string[]) => void
 }
 
 export function TextEditorPanel({
   slide,
   isOverflowing,
-  onUpdate
+  onUpdate,
+  onSplitSlide
 }: TextEditorPanelProps): React.JSX.Element {
   const clampFontSize = (size: number): number =>
     Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(size)))
+
+  const marginX = slide.marginX ?? 96
+  const marginY = slide.marginY ?? 80
+  const maxWidthPercent = slide.maxWidthPercent ?? 100
+  const boxWidth = Math.max(200, ((1920 - marginX * 2) * maxWidthPercent) / 100)
+  const boxHeight = Math.max(160, 1080 - marginY * 2)
+
+  const measure = measureTextBlockOverflow({
+    text: slide.text,
+    fontFamily: slide.fontFamily,
+    fontSize: slide.fontSize,
+    fontWeight: slide.fontWeight,
+    lineHeight: slide.lineHeight ?? 1.25,
+    boxWidth,
+    boxHeight
+  })
+  const effectiveOverflow = isOverflowing || measure.isOverflowing
 
   return (
     <div className="space-y-3.5">
@@ -43,13 +64,57 @@ export function TextEditorPanel({
           onChange={(e) => onUpdate({ text: e.target.value })}
           className="w-full resize-y rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-2 text-xs leading-relaxed text-zinc-100 placeholder:text-zinc-600 focus:border-sky-500 focus:outline-none"
         />
-        {isOverflowing && (
+        {effectiveOverflow && (
           <div
             role="alert"
-            className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200"
+            className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200"
           >
-            Text exceeds the safe presentation area and may be clipped on output. Reduce font size
-            or shorten text.
+            <div>
+              <strong>Text Overflow:</strong>{' '}
+              {[
+                measure.horizontalOverflow ? 'Horizontal width exceeded' : null,
+                measure.verticalOverflow || isOverflowing ? 'Vertical safe area exceeded' : null
+              ]
+                .filter(Boolean)
+                .join(' & ')}
+              .
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const fitted = computeAutoFitFontSize({
+                    text: slide.text,
+                    fontFamily: slide.fontFamily,
+                    startFontSize: slide.fontSize,
+                    minFontSize: 24,
+                    fontWeight: slide.fontWeight,
+                    lineHeight: slide.lineHeight ?? 1.25,
+                    boxWidth,
+                    boxHeight
+                  })
+                  onUpdate({ fontSize: fitted })
+                }}
+                className="cursor-pointer rounded bg-amber-600 px-2 py-1 font-medium text-white hover:bg-amber-500"
+              >
+                Auto Fit Font
+              </button>
+              {onSplitSlide && slide.text.includes('\n') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const chunks = splitSectionLyrics(slide.text, {
+                      ...DEFAULT_LYRICS_SPLIT_OPTIONS,
+                      maxLinesPerSlide: Math.max(2, Math.floor(slide.text.split('\n').length / 2))
+                    })
+                    if (chunks.length > 1) onSplitSlide(chunks)
+                  }}
+                  className="cursor-pointer rounded border border-amber-500/40 bg-zinc-900 px-2 py-1 text-amber-200 hover:bg-zinc-800"
+                >
+                  Split Across Slides
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>

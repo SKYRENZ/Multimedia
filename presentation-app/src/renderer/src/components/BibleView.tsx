@@ -7,6 +7,7 @@ import type {
   VerticalAlign
 } from '@shared/types'
 import { useBibleStore } from '../store/bibleStore'
+import { useThemeStore } from '../store/themeStore'
 import { generateBibleSlides, type BibleSplitMode } from '../utils/bibleSlides'
 import { SlideRenderer } from './SlideRenderer'
 import { ColorControl } from './ColorControl'
@@ -68,6 +69,8 @@ export function BibleView({
   const selectEntireChapter = useBibleStore((s) => s.selectEntireChapter)
   const setSplitMode = useBibleStore((s) => s.setSplitMode)
   const updateFormatting = useBibleStore((s) => s.updateFormatting)
+  const templates = useThemeStore((s) => s.templates)
+  const [selectedTemplateId, setSelectedTemplateId] = useState('')
   const lookupReference = useBibleStore((s) => s.lookupReference)
   const searchKeywords = useBibleStore((s) => s.searchKeywords)
   const openSearchHit = useBibleStore((s) => s.openSearchHit)
@@ -436,6 +439,48 @@ export function BibleView({
                 </div>
               )}
             </div>
+
+            {/* Scripture / Slide Template */}
+            {templates.length > 0 && (
+              <div className="space-y-1">
+                <label className="block text-[11px] text-zinc-400">Layout Template</label>
+                <select
+                  value={selectedTemplateId}
+                  onChange={(e) => {
+                    const id = e.target.value
+                    setSelectedTemplateId(id)
+                    const tpl = templates.find((t) => t.id === id)
+                    if (!tpl) return
+                    updateFormatting({
+                      fontFamily: tpl.style.fontFamily,
+                      fontSize: tpl.style.fontSize,
+                      fontWeight: tpl.style.fontWeight,
+                      textColor: tpl.style.textColor,
+                      horizontalAlign: tpl.style.horizontalAlign,
+                      verticalAlign: tpl.style.verticalAlign,
+                      ...(tpl.showReference !== undefined
+                        ? { showReference: tpl.showReference }
+                        : {}),
+                      ...(tpl.showTranslation !== undefined
+                        ? { showTranslation: tpl.showTranslation }
+                        : {}),
+                      background: {
+                        ...tpl.style.background,
+                        overlay: { ...tpl.style.background.overlay }
+                      }
+                    })
+                  }}
+                  className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-sky-500"
+                >
+                  <option value="">Custom / Current Style</option>
+                  {templates.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.name} ({tpl.category})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Split Mode */}
             <div className="space-y-1">

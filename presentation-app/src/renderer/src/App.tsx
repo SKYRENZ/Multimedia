@@ -3,6 +3,7 @@ import type {
   AppSettings,
   BibleSlide,
   DisplayInfo,
+  LyricsSplitOptions,
   MediaAsset,
   OutputConnectionStatus,
   OutputMode,
@@ -88,6 +89,7 @@ function OperatorApp(): React.JSX.Element {
   const addSlides = useSlideStore((s) => s.addSlides)
   const replaceSlides = useSlideStore((s) => s.replaceSlides)
   const refreshSongSlides = useSlideStore((s) => s.refreshSongSlides)
+  const regenerateSongSlides = useSlideStore((s) => s.regenerateSongSlides)
   const updateTextSlide = useSlideStore((s) => s.updateTextSlide)
   const updateBibleSlide = useSlideStore((s) => s.updateBibleSlide)
   const updateSlideBackground = useSlideStore((s) => s.updateSlideBackground)
@@ -451,11 +453,20 @@ function OperatorApp(): React.JSX.Element {
     }
   }
 
-  const handleAddSongToPresentation = (song: Song): void => {
-    const generated = generateSlidesFromSong(song, presentationStyle ?? defaultStyle)
+  const handleAddSongToPresentation = (song: Song, splitOptions?: LyricsSplitOptions): void => {
+    const generated = generateSlidesFromSong(song, presentationStyle ?? defaultStyle, splitOptions)
     if (generated.length === 0) return
     addSlides(generated)
     setActiveView('presentation')
+  }
+
+  const handleRegenerateSongSlides = (
+    song: Song,
+    splitOptions: LyricsSplitOptions,
+    sectionId?: string
+  ): number => {
+    const generated = generateSlidesFromSong(song, presentationStyle ?? defaultStyle, splitOptions)
+    return regenerateSongSlides({ song, generatedSlides: generated, sectionId })
   }
 
   const handleAddBibleToPresentation = (bibleSlides: BibleSlide[]): void => {
@@ -887,6 +898,7 @@ function OperatorApp(): React.JSX.Element {
           hasGeneratedSlidesForSong={hasGeneratedSlidesForSong}
           onAddToPresentation={handleAddSongToPresentation}
           onRefreshSongSlides={(song) => refreshSongSlides(song, presentationStyle ?? defaultStyle)}
+          onRegenerateSongSlides={handleRegenerateSongSlides}
         />
       ) : activeView === 'bible' ? (
         <BibleView

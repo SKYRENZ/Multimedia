@@ -10,6 +10,9 @@ concurrency:
   group: macos-release-${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: write
+
 jobs:
   build-macos:
     name: macOS (${{ matrix.arch }})
@@ -77,8 +80,12 @@ jobs:
           npx prettier --check .
           npm run build
 
+      - name: Clean stale macOS release directory
+        run: rm -rf release
+
       - name: Package macOS DMG & ZIP (${{ matrix.arch }})
         env:
+          GH_TOKEN: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.GITHUB_TOKEN || '' }}
           SIGNING_CERT_LINK: ${{ secrets.MAC_CSC_LINK }}
           SIGNING_CERT_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
           APPLE_ID_SECRET: ${{ secrets.APPLE_ID }}
@@ -86,6 +93,15 @@ jobs:
           APPLE_TEAM_ID_SECRET: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           unset CSC_LINK CSC_KEY_PASSWORD CSC_NAME APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+          PUBLISH_FLAG="--publish never"
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == refs/tags/v* ]]; then
+            PUBLISH_FLAG="--publish always"
+            echo "Tag release detected: publishing macOS artifacts to GitHub draft release."
+          else
+            unset GH_TOKEN
+            echo "Verification build: publishing disabled (--publish never)."
+          fi
+
           if [ -n "$SIGNING_CERT_LINK" ] && [ -n "$SIGNING_CERT_PASSWORD" ]; then
             echo "Signing credentials detected: building signed macOS installers."
             export CSC_LINK="$SIGNING_CERT_LINK"
@@ -95,15 +111,15 @@ jobs:
               export APPLE_ID="$APPLE_ID_SECRET"
               export APPLE_APP_SPECIFIC_PASSWORD="$APPLE_APP_PASSWORD_SECRET"
               export APPLE_TEAM_ID="$APPLE_TEAM_ID_SECRET"
-              npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.notarize=true
+              npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.notarize=true $PUBLISH_FLAG
             else
               echo "Notarization credentials not configured: signing without notarization."
-              npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.notarize=false
+              npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.notarize=false $PUBLISH_FLAG
             fi
           else
             echo "No Apple Developer signing credentials configured: building unsigned macOS installers."
             export CSC_IDENTITY_AUTO_DISCOVERY=false
-            npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.identity=null -c.mac.notarize=false
+            npx electron-builder --mac dmg zip --${{ matrix.arch }} -c.mac.identity=null -c.mac.notarize=false $PUBLISH_FLAG
           fi
 
       - name: Verify packaged macOS artifacts and converters
@@ -116,6 +132,7 @@ jobs:
           PDFTOPPM_APP="$APP_DIR/Contents/Resources/converters/poppler/bin/pdftoppm"
           test -x "$SOFFICE_APP"
           test -x "$PDFTOPPM_APP"
+          test -f "$APP_DIR/Contents/Resources/licenses/THIRD_PARTY_NOTICES.md"
           file "$SOFFICE_APP" | grep -q "Mach-O"
           file "$PDFTOPPM_APP" | grep -q "Mach-O"
 
@@ -132,6 +149,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: SELAH-macOS-${{ matrix.arch }}
+          if-no-files-found: error
           path: |
             presentation-app/release/macos/SELAH-macOS-${{ matrix.arch }}.dmg
             presentation-app/release/macos/SELAH-macOS-${{ matrix.arch }}.zip

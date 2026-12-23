@@ -34,10 +34,6 @@ win:
       to: converters
       filter:
         - '**/*'
-    - from: resources/licenses
-      to: licenses
-      filter:
-        - '**/*'
 nsis:
   artifactName: windows/${productName}-Setup-${version}.${ext}
   shortcutName: ${productName}
@@ -68,10 +64,6 @@ mac:
   extraResources:
     - from: resources/converters/mac
       to: converters
-      filter:
-        - '**/*'
-    - from: resources/licenses
-      to: licenses
       filter:
         - '**/*'
   extendInfo:

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Slide, SlideElement } from '@shared/types'
 import { LOGICAL_SLIDE_HEIGHT, LOGICAL_SLIDE_WIDTH } from './SlideRenderer'
 import { MIN_ELEMENT_SIZE } from '../store/slideStore'
+import { measureTextElementOverflow } from '../utils/textMeasure'
 
 type HandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
 
@@ -16,6 +17,7 @@ interface SlideCanvasOverlayProps {
   selectedElementIds: string[]
   editingElementId: string | null
   snapEnabled: boolean
+  showSafeGuides?: boolean
   onSelectElements: (ids: string[], mode?: 'replace' | 'toggle' | 'add') => void
   onClearSelection: () => void
   onSetEditingElementId: (id: string | null) => void
@@ -43,6 +45,7 @@ export function SlideCanvasOverlay({
   selectedElementIds,
   editingElementId,
   snapEnabled,
+  showSafeGuides = true,
   onSelectElements,
   onClearSelection,
   onSetEditingElementId,
@@ -62,6 +65,21 @@ export function SlideCanvasOverlay({
   const elements = slide.elements ?? []
   const selectedSet = new Set(selectedElementIds)
   const visibleElements = [...elements].filter((e) => e.visible).sort((a, b) => a.zIndex - b.zIndex)
+
+  const slideMarginX =
+    slide.type === 'text' || slide.type === 'bible' ? (slide.marginX ?? SAFE_LEFT) : SAFE_LEFT
+  const slideMarginY =
+    slide.type === 'text' || slide.type === 'bible' ? (slide.marginY ?? SAFE_TOP) : SAFE_TOP
+
+  const overflowingIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const el of visibleElements) {
+      if (el.type === 'text' && measureTextElementOverflow(el).isOverflowing) {
+        ids.add(el.id)
+      }
+    }
+    return ids
+  }, [visibleElements])
 
   const toLogical = (clientX: number, clientY: number): { x: number; y: number } => {
     const rect = overlayRef.current?.getBoundingClientRect()
@@ -367,18 +385,35 @@ export function SlideCanvasOverlay({
         userSelect: editingElementId ? 'text' : 'none'
       }}
     >
-      {/* Safe-area margin guide */}
-      <div
-        style={{
-          position: 'absolute',
-          left: `${SAFE_LEFT}px`,
-          top: `${SAFE_TOP}px`,
-          width: `${SAFE_RIGHT - SAFE_LEFT}px`,
-          height: `${SAFE_BOTTOM - SAFE_TOP}px`,
-          border: '1px dashed rgba(148, 163, 184, 0.2)',
-          pointerEvents: 'none'
-        }}
-      />
+      {/* Safe-area margin guides (16:9 configurable + 4:3 inner reference) */}
+      {showSafeGuides && (
+        <>
+          <div
+            style={{
+              position: 'absolute',
+              left: `${slideMarginX}px`,
+              top: `${slideMarginY}px`,
+              width: `${Math.max(40, LOGICAL_SLIDE_WIDTH - slideMarginX * 2)}px`,
+              height: `${Math.max(40, LOGICAL_SLIDE_HEIGHT - slideMarginY * 2)}px`,
+              border: '1px dashed rgba(148, 163, 184, 0.28)',
+              pointerEvents: 'none'
+            }}
+          />
+          <div
+            title="4:3 Safe Frame Reference"
+            style={{
+              position: 'absolute',
+              left: '240px',
+              top: '0px',
+              width: '1440px',
+              height: '1080px',
+              borderLeft: '1px dotted rgba(56, 189, 248, 0.16)',
+              borderRight: '1px dotted rgba(56, 189, 248, 0.16)',
+              pointerEvents: 'none'
+            }}
+          />
+        </>
+      )}
 
       {/* Active Snap Guides */}
       {guides.map((g, idx) =>
@@ -417,6 +452,7 @@ export function SlideCanvasOverlay({
       {visibleElements.map((el) => {
         const isSelected = selectedSet.has(el.id)
         const isEditing = editingElementId === el.id
+        const isOverflowing = overflowingIds.has(el.id)
         const showHandles =
           isSelected && !isEditing && selectedElementIds.length === 1 && !el.locked
 
@@ -455,8 +491,12 @@ export function SlideCanvasOverlay({
               outline: isSelected
                 ? el.locked
                   ? `${Math.max(2, 3 / scale)}px solid #f59e0b`
-                  : `${Math.max(2, 3 / scale)}px solid #38bdf8`
-                : 'none',
+                  : isOverflowing
+                    ? `${Math.max(2, 3 / scale)}px solid #fb7185`
+                    : `${Math.max(2, 3 / scale)}px solid #38bdf8`
+                : isOverflowing
+                  ? `${Math.max(2, 2 / scale)}px dashed #f59e0b`
+                  : 'none',
               boxSizing: 'border-box'
             }}
           >

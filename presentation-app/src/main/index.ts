@@ -281,6 +281,27 @@ function registerIpcHandlers(): void {
     return themeManager.setDefaultStyle(style)
   })
 
+  ipcMain.handle(
+    IPC_CHANNELS.THEMES_SAVE_TEMPLATE,
+    (
+      _event,
+      params: {
+        name: string
+        category: 'lyrics' | 'scripture'
+        description?: string
+        style: SlideStyle
+        showReference?: boolean
+        showTranslation?: boolean
+      }
+    ) => {
+      return themeManager.saveTemplate(params)
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.THEMES_DELETE_TEMPLATE, (_event, templateId: string) => {
+    return themeManager.deleteTemplate(templateId)
+  })
+
   ipcMain.handle(IPC_CHANNELS.MEDIA_GET_CATALOG, () => {
     return mediaManager.getCatalog()
   })
