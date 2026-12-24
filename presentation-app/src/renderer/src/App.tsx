@@ -36,6 +36,7 @@ import { MediaLibraryView } from './components/MediaLibraryView'
 import { ShortcutSettingsModal } from './components/ShortcutSettingsModal'
 import { ImportPresentationModal } from './components/ImportPresentationModal'
 import { StyleEditorModal } from './components/StyleEditorModal'
+import { ImportExportModal } from './components/ImportExportModal'
 import { SavePresentationModal } from './components/SavePresentationModal'
 import { UnsavedChangesModal } from './components/UnsavedChangesModal'
 import { DebugPanel } from './components/DebugPanel'
@@ -86,6 +87,8 @@ function getSlideReference(slide: Slide | null): string | null {
 function OperatorApp(): React.JSX.Element {
   const slides = useSlideStore((s) => s.slides)
   const selectedSlideId = useSlideStore((s) => s.selectedSlideId)
+  const selectedSlideIds = useSlideStore((s) => s.selectedSlideIds)
+  const selectedElementIds = useSlideStore((s) => s.selectedElementIds)
   const liveSlideId = useSlideStore((s) => s.liveSlideId)
   const presentationStatus = useSlideStore((s) => s.presentationStatus)
   const addSlide = useSlideStore((s) => s.addSlide)
@@ -98,9 +101,14 @@ function OperatorApp(): React.JSX.Element {
   const updateSlideBackground = useSlideStore((s) => s.updateSlideBackground)
   const updateSlideTransition = useSlideStore((s) => s.updateSlideTransition)
   const duplicateSlide = useSlideStore((s) => s.duplicateSlide)
+  const duplicateSlides = useSlideStore((s) => s.duplicateSlides)
   const deleteSlide = useSlideStore((s) => s.deleteSlide)
+  const deleteSlides = useSlideStore((s) => s.deleteSlides)
   const reorderSlides = useSlideStore((s) => s.reorderSlides)
   const selectSlide = useSlideStore((s) => s.selectSlide)
+  const selectSlideWithMode = useSlideStore((s) => s.selectSlideWithMode)
+  const selectAllSlides = useSlideStore((s) => s.selectAllSlides)
+  const clearSlideSelection = useSlideStore((s) => s.clearSlideSelection)
   const setLiveSlide = useSlideStore((s) => s.setLiveSlide)
   const setPresentationStatus = useSlideStore((s) => s.setPresentationStatus)
   const nextSlide = useSlideStore((s) => s.nextSlide)
@@ -159,6 +167,12 @@ function OperatorApp(): React.JSX.Element {
     status: 'idle',
     runtimeTarget: 'development',
     currentVersion: '1.0.0',
+    updateChannel: 'latest',
+    installPath: null,
+    previousInstallPath: null,
+    installPathChanged: false,
+    installPathVerified: true,
+    duplicateInstallPaths: [],
     availableUpdate: null,
     progress: null,
     lastCheckedAt: null,
@@ -173,6 +187,11 @@ function OperatorApp(): React.JSX.Element {
   const [helpOpen, setHelpOpen] = useState(false)
   const [importModalOpen, setImportModalOpen] = useState(false)
   const [themeModalOpen, setThemeModalOpen] = useState(false)
+  const [importExportModal, setImportExportModal] = useState<{
+    open: boolean
+    tab: 'import' | 'export'
+    category: 'songs' | 'media' | 'presentations' | 'backup'
+  }>({ open: false, tab: 'export', category: 'songs' })
   const [saveModalMode, setSaveModalMode] = useState<'save' | 'save-as' | null>(null)
   const [pendingSwitchAction, setPendingSwitchAction] = useState<
     { type: 'open'; record: SavedPresentationRecord } | { type: 'new' } | null
@@ -514,6 +533,13 @@ function OperatorApp(): React.JSX.Element {
     }
   }
 
+  const handleDeleteSlides = (ids: string[]): void => {
+    const { liveSlideChanged, nextLiveSlide } = deleteSlides(ids)
+    if (liveSlideChanged && isLive) {
+      pushLiveSlide(nextLiveSlide)
+    }
+  }
+
   const handleAddSongToPresentation = (song: Song, splitOptions?: LyricsSplitOptions): void => {
     const generated = generateSlidesFromSong(song, presentationStyle ?? defaultStyle, splitOptions)
     if (generated.length === 0) return
@@ -823,6 +849,9 @@ function OperatorApp(): React.JSX.Element {
         }}
         onOpenHelp={() => setHelpOpen(true)}
         onOpenThemeEditor={() => setThemeModalOpen(true)}
+        onOpenImportExport={() =>
+          setImportExportModal({ open: true, tab: 'export', category: 'songs' })
+        }
         onPresent={handlePresent}
         onStop={handleStop}
       />
@@ -833,6 +862,8 @@ function OperatorApp(): React.JSX.Element {
             <SlideSidebar
               slides={slides}
               selectedSlideId={selectedSlideId}
+              selectedSlideIds={selectedSlideIds}
+              hasSelectedCanvasElements={selectedElementIds.length > 0}
               liveSlideId={isLive ? liveSlideId : null}
               nextSlideId={
                 isLive && liveIndex >= 0 && liveIndex + 1 < slides.length
@@ -848,8 +879,13 @@ function OperatorApp(): React.JSX.Element {
               }
               onNewSlide={handleNewSlide}
               onSelectSlide={selectSlide}
+              onSelectSlideWithMode={selectSlideWithMode}
+              onSelectAllSlides={selectAllSlides}
+              onClearSlideSelection={clearSlideSelection}
               onDuplicateSlide={duplicateSlide}
+              onDuplicateSlides={duplicateSlides}
               onDeleteSlide={handleDeleteSlide}
+              onDeleteSlides={handleDeleteSlides}
               onReorderSlides={reorderSlides}
             />
             <LiveOperatorView
@@ -893,6 +929,8 @@ function OperatorApp(): React.JSX.Element {
             <SlideSidebar
               slides={slides}
               selectedSlideId={selectedSlideId}
+              selectedSlideIds={selectedSlideIds}
+              hasSelectedCanvasElements={selectedElementIds.length > 0}
               liveSlideId={isLive ? liveSlideId : null}
               collapsed={workspacePrefs.leftSidebarCollapsed}
               width={workspacePrefs.leftSidebarWidth}
@@ -903,8 +941,13 @@ function OperatorApp(): React.JSX.Element {
               }
               onNewSlide={handleNewSlide}
               onSelectSlide={selectSlide}
+              onSelectSlideWithMode={selectSlideWithMode}
+              onSelectAllSlides={selectAllSlides}
+              onClearSlideSelection={clearSlideSelection}
               onDuplicateSlide={duplicateSlide}
+              onDuplicateSlides={duplicateSlides}
               onDeleteSlide={handleDeleteSlide}
+              onDeleteSlides={handleDeleteSlides}
               onReorderSlides={reorderSlides}
             />
 
@@ -1123,8 +1166,23 @@ function OperatorApp(): React.JSX.Element {
           liveSlide={liveSlideSnapshot}
           onApplyToSelectedSlide={handleApplyMediaToSelectedSlide}
           onRemoveBackgroundFromSelectedSlide={handleRemoveBackgroundFromSelectedSlide}
+          onOpenTransferManager={() =>
+            setImportExportModal({ open: true, tab: 'export', category: 'media' })
+          }
         />
       )}
+
+      <ImportExportModal
+        key={
+          importExportModal.open
+            ? `open-${importExportModal.tab}-${importExportModal.category}`
+            : 'closed'
+        }
+        isOpen={importExportModal.open}
+        initialTab={importExportModal.tab}
+        initialCategory={importExportModal.category}
+        onClose={() => setImportExportModal((prev) => ({ ...prev, open: false }))}
+      />
 
       <StyleEditorModal
         isOpen={themeModalOpen}

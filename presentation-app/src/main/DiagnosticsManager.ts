@@ -1534,12 +1534,39 @@ export class DiagnosticsManager {
           }
         }
         const hasRecentFailure = Boolean(upState.lastFailedAttempt)
-        const detail = `Version=${upState.currentVersion}, Target=${upState.runtimeTarget}, Provider=${upState.providerLabel}, Differential=${upState.differentialSupported}, Status=${upState.status}`
+        const hasDuplicates = upState.duplicateInstallPaths.length > 0
+        const pathChanged = upState.installPathChanged
+        const detail = [
+          `Version=${upState.currentVersion}`,
+          `Target=${upState.runtimeTarget}`,
+          `Channel=${upState.updateChannel}`,
+          `Provider=${upState.providerLabel}`,
+          `Differential=${upState.differentialSupported}`,
+          `Status=${upState.status}`,
+          `PathVerified=${upState.installPathVerified}`,
+          `InstallPath=${upState.installPath ? sanitizeText(upState.installPath) : 'dev'}`,
+          `Duplicates=${upState.duplicateInstallPaths.length}`
+        ].join(', ')
+        const warnings: string[] = []
+        if (pathChanged) {
+          warnings.push('Installation path changed since the previous recorded version.')
+        }
+        if (hasDuplicates) {
+          warnings.push(
+            `Detected ${upState.duplicateInstallPaths.length} additional SELAH installation(s). Remove unused copies manually after verifying your active shortcut.`
+          )
+        }
+        if (hasRecentFailure) {
+          warnings.push(
+            `Last failed attempt (${upState.lastFailedAttempt!.stage}): ${upState.lastFailedAttempt!.message}`
+          )
+        }
         return {
-          status: hasRecentFailure ? 'WARNING' : 'PASS',
-          actualBehavior: hasRecentFailure
-            ? `${detail}. Last failed attempt (${upState.lastFailedAttempt!.stage}): ${upState.lastFailedAttempt!.message}`
-            : `${detail}. Signing credentials are managed via CI secrets.`,
+          status: warnings.length > 0 ? 'WARNING' : 'PASS',
+          actualBehavior:
+            warnings.length > 0
+              ? `${detail}. ${warnings.join(' ')}`
+              : `${detail}. Signing credentials are managed via CI secrets.`,
           testMethod: 'Runtime verified',
           errorDetails: upState.lastFailedAttempt?.message ?? null
         }

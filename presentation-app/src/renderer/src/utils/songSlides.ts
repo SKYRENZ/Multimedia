@@ -1,5 +1,85 @@
-import type { LyricsSplitOptions, SlideStyle, Song, SongSection, TextSlide } from '@shared/types'
+import type {
+  LyricsSplitOptions,
+  SlideStyle,
+  Song,
+  SongSection,
+  TextSlide,
+  TextSlideElement
+} from '@shared/types'
 import { createDefaultSlideStyle } from '../store/themeStore'
+
+export const SONG_TITLE_SECTION_ID = '__song_title__'
+export const SONG_ARTIST_ELEMENT_NAME = 'Song Artist'
+
+export function isSongTitleSlide(slide: { type: string; source?: { isTitleSlide?: boolean; sectionId?: string } }): boolean {
+  return (
+    slide.type === 'text' &&
+    Boolean(slide.source?.isTitleSlide || slide.source?.sectionId === SONG_TITLE_SECTION_ID)
+  )
+}
+
+export function buildSongArtistElement(artist: string, style: SlideStyle): TextSlideElement {
+  return {
+    id: crypto.randomUUID(),
+    type: 'text',
+    name: SONG_ARTIST_ELEMENT_NAME,
+    x: 240,
+    y: 680,
+    width: 1440,
+    height: 110,
+    rotation: 0,
+    zIndex: 1,
+    locked: false,
+    visible: true,
+    opacity: 90,
+    text: artist,
+    fontFamily: style.fontFamily,
+    fontSize: Math.max(32, Math.min(54, Math.round(style.fontSize * 0.62))),
+    fontWeight: 'normal',
+    textColor: style.textColor,
+    horizontalAlign: 'center',
+    verticalAlign: 'top',
+    lineHeight: 1.2,
+    textShadow: style.textShadow,
+    hasCustomStyleOverride: false
+  }
+}
+
+export function buildSongTitleSlide(song: Song, style: SlideStyle): TextSlide {
+  const titleText = song.title.trim() || 'Untitled Song'
+  const artistText = song.artist.trim()
+  const titleFontSize = Math.max(84, Math.min(132, Math.round(style.fontSize * 1.35)))
+
+  return {
+    id: crypto.randomUUID(),
+    type: 'text',
+    background: {
+      ...style.background,
+      overlay: { ...style.background.overlay }
+    },
+    text: titleText,
+    textColor: style.textColor,
+    fontFamily: style.fontFamily,
+    fontSize: titleFontSize,
+    fontWeight: 'bold',
+    horizontalAlign: 'center',
+    verticalAlign: 'center',
+    lineHeight: 1.15,
+    textShadow: style.textShadow,
+    marginX: style.marginX,
+    marginY: artistText ? Math.max(style.marginY, 120) : style.marginY,
+    maxWidthPercent: style.maxWidthPercent,
+    hasCustomStyleOverride: false,
+    source: {
+      songId: song.id,
+      sectionId: SONG_TITLE_SECTION_ID,
+      partIndex: 0,
+      totalParts: 1,
+      isTitleSlide: true
+    },
+    ...(artistText ? { elements: [buildSongArtistElement(artistText, style)] } : {})
+  }
+}
 
 const SECTION_MAX_RECOMMENDED_LINES = 8
 const SECTION_MAX_RECOMMENDED_CHARS = 340
@@ -125,7 +205,7 @@ export function generateSlidesFromSong(
       : song.sections.map((section) => section.id)
 
   const effectiveStyle = song.style ?? inheritedStyle ?? createDefaultSlideStyle()
-  const slides: TextSlide[] = []
+  const slides: TextSlide[] = [buildSongTitleSlide(song, effectiveStyle)]
 
   for (const sectionId of orderedSectionIds) {
     const section = sectionMap.get(sectionId)

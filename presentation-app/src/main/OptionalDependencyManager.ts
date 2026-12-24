@@ -5,6 +5,7 @@ import { createWriteStream, existsSync } from 'fs'
 import {
   access,
   chmod,
+  constants,
   mkdir,
   readdir,
   readFile,
@@ -347,7 +348,12 @@ export class OptionalDependencyManager {
 
       if (id === 'libreoffice') {
         if (process.platform === 'win32') {
-          await execFileAsync('msiexec.exe', ['/a', archivePath, '/qn', `TARGETDIR=${extractDir}`])
+          const logPath = join(stagingDir, 'msiexec-install.log')
+          await execFileAsync(
+            'msiexec.exe',
+            ['/a', `"${archivePath}"`, '/qn', `TARGETDIR="${extractDir}"`, '/l*v', `"${logPath}"`],
+            { windowsVerbatimArguments: true }
+          )
         } else if (process.platform === 'darwin') {
           const mountPoint = join(stagingDir, 'lo-mount')
           await mkdir(mountPoint, { recursive: true })
@@ -360,14 +366,20 @@ export class OptionalDependencyManager {
             mountPoint
           ])
           try {
-            await execFileAsync('cp', [
-              '-R',
+            await execFileAsync('ditto', [
               join(mountPoint, 'LibreOffice.app'),
               join(extractDir, 'LibreOffice.app')
             ])
           } finally {
             await execFileAsync('hdiutil', ['detach', mountPoint, '-quiet']).catch(() => {})
           }
+          // Verify macOS bundle signature without bypassing Gatekeeper
+          await execFileAsync('codesign', [
+            '--verify',
+            '--deep',
+            '--strict',
+            join(extractDir, 'LibreOffice.app')
+          ])
         } else {
           throw new Error('Automatic LibreOffice extraction is supported on Windows and macOS.')
         }
@@ -577,7 +589,8 @@ export class OptionalDependencyManager {
     try {
       const st = await stat(filePath)
       if (!st.isFile() || st.size === 0) return false
-      await access(filePath)
+      const mode = process.platform === 'win32' ? constants.F_OK : constants.X_OK
+      await access(filePath, mode)
       return true
     } catch {
       return false

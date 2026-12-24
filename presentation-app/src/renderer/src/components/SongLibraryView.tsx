@@ -1,9 +1,35 @@
-import { useMemo, useState } from 'react'
-import type { LyricsSplitOptions, SectionSplitMode, Song, SongSectionType } from '@shared/types'
+import { useEffect, useMemo, useState } from 'react'
+import type {
+  LyricsSplitOptions,
+  SectionSplitMode,
+  Song,
+  SongFolderState,
+  SongLanguage,
+  SongSectionType
+} from '@shared/types'
 import { useSongStore } from '../store/songStore'
 import { useSlideStore } from '../store/slideStore'
 import { DEFAULT_LYRICS_SPLIT_OPTIONS, isSectionLyricsLong } from '../utils/songSlides'
 import { StyleEditorModal } from './StyleEditorModal'
+
+const DEFAULT_FOLDERS_EXPANDED: SongFolderState = {
+  english: true,
+  tagalog: true,
+  uncategorized: true
+}
+
+const SONG_LANGUAGE_OPTIONS: { value: SongLanguage; label: string }[] = [
+  { value: 'english', label: 'English' },
+  { value: 'tagalog', label: 'Tagalog' },
+  { value: 'uncategorized', label: 'Uncategorized' }
+]
+
+function getSongLanguage(song: Song): SongLanguage {
+  if (song.language === 'english' || song.language === 'tagalog') {
+    return song.language
+  }
+  return 'uncategorized'
+}
 
 const SECTION_TYPES: { value: SongSectionType; label: string }[] = [
   { value: 'verse', label: 'Verse' },
@@ -93,6 +119,8 @@ export function SongLibraryView({
   const clearStorageError = useSongStore((s) => s.clearStorageError)
 
   const [searchQuery, setSearchQuery] = useState('')
+  const [foldersExpanded, setFoldersExpanded] =
+    useState<SongFolderState>(DEFAULT_FOLDERS_EXPANDED)
   const [newSectionType, setNewSectionType] = useState<SongSectionType>('verse')
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [pendingDeleteSongId, setPendingDeleteSongId] = useState<string | null>(null)
@@ -106,6 +134,55 @@ export function SongLibraryView({
   const [copiedReport, setCopiedReport] = useState(false)
   const slides = useSlideStore((s) => s.slides)
 
+  useEffect(() => {
+    let active = true
+    window.api
+      .getSettings()
+      .then((settings) => {
+        if (!active) return
+        const saved = settings.workspace?.songFoldersExpanded
+        if (saved) {
+          setFoldersExpanded({
+            english: typeof saved.english === 'boolean' ? saved.english : true,
+            tagalog: typeof saved.tagalog === 'boolean' ? saved.tagalog : true,
+            uncategorized: typeof saved.uncategorized === 'boolean' ? saved.uncategorized : true
+          })
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const toggleFolder = (lang: SongLanguage): void => {
+    setFoldersExpanded((prev) => {
+      const next: SongFolderState = { ...prev, [lang]: !prev[lang] }
+      window.api
+        .getSettings()
+        .then((settings) =>
+          window.api.updateSettings({
+            workspace: {
+              ...(settings.workspace ?? {
+                presentationMode: 'editor',
+                leftSidebarCollapsed: false,
+                rightSidebarCollapsed: false,
+                leftSidebarWidth: 240,
+                rightSidebarWidth: 300,
+                lastSettingsTab: 'general',
+                editorZoom: 'fit'
+              }),
+              songFoldersExpanded: next
+            }
+          })
+        )
+        .catch(() => undefined)
+      return next
+    })
+  }
+
+  const isSearching = searchQuery.trim().length > 0
+
   const filteredSongs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     if (!q) return songs
@@ -115,6 +192,23 @@ export function SongLibraryView({
       return song.sections.some((sec) => sec.lyrics.toLowerCase().includes(q))
     })
   }, [songs, searchQuery])
+
+  const groupedSongs = useMemo(() => {
+    const groups: Record<SongLanguage, Song[]> = {
+      english: [],
+      tagalog: [],
+      uncategorized: []
+    }
+    for (const song of filteredSongs) {
+      groups[getSongLanguage(song)].push(song)
+    }
+    return groups
+  }, [filteredSongs])
+
+  const hasAnyUncategorized = useMemo(
+    () => songs.some((song) => getSongLanguage(song) === 'uncategorized'),
+    [songs]
+  )
 
   const selectedSong = useMemo(
     () => songs.find((s) => s.id === selectedSongId) ?? null,
@@ -206,55 +300,128 @@ export function SongLibraryView({
         </div>
 
         <div className="flex-1 space-y-1.5 overflow-y-auto p-2.5">
-          {filteredSongs.length === 0 ? (
+          {songs.length === 0 ? (
             <div className="rounded-md border border-dashed border-zinc-800 p-4 text-center text-xs text-zinc-500">
-              {songs.length === 0
-                ? 'No songs saved yet. Click + New Song to create one.'
-                : 'No songs match your search.'}
+              No songs saved yet. Click + New Song to create one.
+            </div>
+          ) : filteredSongs.length === 0 ? (
+            <div className="rounded-md border border-dashed border-zinc-800 p-4 text-center text-xs text-zinc-500">
+              No songs match &ldquo;{searchQuery.trim()}&rdquo;.
             </div>
           ) : (
-            filteredSongs.map((song) => {
-              const isSelected = song.id === selectedSongId
+            SONG_LANGUAGE_OPTIONS.filter(({ value }) =>
+              value === 'uncategorized'
+                ? isSearching
+                  ? groupedSongs.uncategorized.length > 0
+                  : hasAnyUncategorized
+                : isSearching
+                  ? groupedSongs[value].length > 0
+                  : true
+            ).map(({ value: lang, label }) => {
+              const items = groupedSongs[lang]
+              const isExpanded = isSearching ? true : foldersExpanded[lang]
               return (
-                <div
-                  key={song.id}
-                  className={`group flex items-start justify-between gap-2 rounded-md border p-2 transition-colors ${
-                    isSelected
-                      ? 'border-sky-500 bg-sky-500/10'
-                      : 'border-zinc-800 bg-zinc-950/60 hover:border-zinc-700 hover:bg-zinc-900'
-                  }`}
-                >
+                <div key={lang} className="space-y-1">
                   <button
                     type="button"
-                    onClick={() => {
-                      setStatusMessage(null)
-                      selectSong(song.id)
-                    }}
-                    className="min-w-0 flex-1 cursor-pointer text-left"
+                    onClick={() => toggleFolder(lang)}
+                    aria-expanded={isExpanded}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-800/80 hover:text-zinc-100"
                   >
-                    <div className="truncate text-xs font-medium text-zinc-100">
-                      <HighlightText text={song.title || 'Untitled Song'} query={searchQuery} />
-                    </div>
-                    <div className="mt-0.5 truncate text-[11px] text-zinc-400">
-                      {song.artist ? (
-                        <HighlightText text={song.artist} query={searchQuery} />
-                      ) : (
-                        <span className="text-zinc-600">No artist</span>
-                      )}
-                      <span className="mx-1.5 text-zinc-700">·</span>
-                      <span>{song.sections.length} sec</span>
-                    </div>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <svg
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        className={`h-3 w-3 shrink-0 text-zinc-500 transition-transform duration-150 ${
+                          isExpanded ? 'rotate-90' : ''
+                        }`}
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M6 4l4 4-4 4"
+                          stroke="currentColor"
+                          strokeWidth="1.75"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                      <svg
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        className="h-3.5 w-3.5 shrink-0 text-sky-400/80"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M2 4.5A1.5 1.5 0 013.5 3h2.672a1.5 1.5 0 011.06.44l.829.828A1.5 1.5 0 009.12 4.7H12.5A1.5 1.5 0 0114 6.2v5.3a1.5 1.5 0 01-1.5 1.5h-9A1.5 1.5 0 012 11.5v-7z"
+                          stroke="currentColor"
+                          strokeWidth="1.35"
+                        />
+                      </svg>
+                      <span className="truncate">{label}</span>
+                    </span>
+                    <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium text-zinc-400">
+                      {items.length}
+                    </span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setPendingDeleteSongId(song.id)}
-                    title={`Delete ${song.title || 'Untitled Song'}`}
-                    aria-label={`Delete ${song.title || 'Untitled Song'}`}
-                    className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-xs text-zinc-500 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-rose-600/20 hover:text-rose-400"
-                  >
-                    ×
-                  </button>
+                  {isExpanded && (
+                    <div className="space-y-1 pl-3">
+                      {items.length === 0 ? (
+                        <div className="px-2 py-1.5 text-[11px] text-zinc-600">
+                          No songs in {label}
+                        </div>
+                      ) : (
+                        items.map((song) => {
+                          const isSelected = song.id === selectedSongId
+                          return (
+                            <div
+                              key={song.id}
+                              className={`group flex items-start justify-between gap-2 rounded-md border p-2 transition-colors ${
+                                isSelected
+                                  ? 'border-sky-500 bg-sky-500/10'
+                                  : 'border-zinc-800 bg-zinc-950/60 hover:border-zinc-700 hover:bg-zinc-900'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setStatusMessage(null)
+                                  selectSong(song.id)
+                                }}
+                                className="min-w-0 flex-1 cursor-pointer text-left"
+                              >
+                                <div className="truncate text-xs font-medium text-zinc-100">
+                                  <HighlightText
+                                    text={song.title || 'Untitled Song'}
+                                    query={searchQuery}
+                                  />
+                                </div>
+                                <div className="mt-0.5 truncate text-[11px] text-zinc-400">
+                                  {song.artist ? (
+                                    <HighlightText text={song.artist} query={searchQuery} />
+                                  ) : (
+                                    <span className="text-zinc-600">No artist</span>
+                                  )}
+                                  <span className="mx-1.5 text-zinc-700">·</span>
+                                  <span>{song.sections.length} sec</span>
+                                </div>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setPendingDeleteSongId(song.id)}
+                                title={`Delete ${song.title || 'Untitled Song'}`}
+                                aria-label={`Delete ${song.title || 'Untitled Song'}`}
+                                className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-xs text-zinc-500 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-rose-600/20 hover:text-rose-400"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          )
+                        })
+                      )}
+                    </div>
+                  )}
                 </div>
               )
             })
@@ -634,7 +801,7 @@ export function SongLibraryView({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-4">
                 <div>
                   <label htmlFor="song-title-input" className="block text-[11px] text-zinc-400">
                     Title
@@ -662,6 +829,27 @@ export function SongLibraryView({
                     placeholder="Artist or author"
                     className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
                   />
+                </div>
+                <div>
+                  <label htmlFor="song-language-select" className="block text-[11px] text-zinc-400">
+                    Language
+                  </label>
+                  <select
+                    id="song-language-select"
+                    value={getSongLanguage(selectedSong)}
+                    onChange={(e) =>
+                      updateSongMetadata(selectedSong.id, {
+                        language: e.target.value as SongLanguage
+                      })
+                    }
+                    className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                  >
+                    {SONG_LANGUAGE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <label htmlFor="song-copyright-input" className="block text-[11px] text-zinc-400">

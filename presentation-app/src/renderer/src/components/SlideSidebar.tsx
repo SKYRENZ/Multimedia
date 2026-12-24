@@ -1,4 +1,5 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { Slide, SlideType } from '@shared/types'
 import { SlideRenderer } from './SlideRenderer'
 
@@ -11,19 +12,28 @@ interface DropIndicator {
 
 interface ContextMenuState {
   slideId: string
+  targetIds: string[]
   x: number
   y: number
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  const tag = target.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
 }
 
 interface SlideThumbnailItemProps {
   slide: Slide
   index: number
-  isSelected: boolean
+  isPreview: boolean
+  isMultiSelected: boolean
   isLive: boolean
   isNext: boolean
   isDragging: boolean
+  canDrag: boolean
   dropPosition: DropPosition | null
-  onSelect: (id: string) => void
+  onSelect: (e: React.MouseEvent | React.KeyboardEvent, id: string) => void
   onContextMenu: (e: React.MouseEvent, slideId: string) => void
   onDragStart: (e: React.DragEvent, index: number) => void
   onDragOver: (e: React.DragEvent, index: number) => void
@@ -34,10 +44,12 @@ interface SlideThumbnailItemProps {
 const SlideThumbnailItem = memo(function SlideThumbnailItem({
   slide,
   index,
-  isSelected,
+  isPreview,
+  isMultiSelected,
   isLive,
   isNext,
   isDragging,
+  canDrag,
   dropPosition,
   onSelect,
   onContextMenu,
@@ -46,10 +58,14 @@ const SlideThumbnailItem = memo(function SlideThumbnailItem({
   onDrop,
   onDragEnd
 }: SlideThumbnailItemProps): React.JSX.Element {
+  const isSelected = isMultiSelected || isPreview
+
   let borderClass = 'border-zinc-800 bg-zinc-950/60 hover:border-zinc-700 hover:bg-zinc-900'
   if (isSelected && isLive) {
-    borderClass = 'border-sky-500 bg-sky-500/10 ring-2 ring-emerald-500/80'
-  } else if (isSelected) {
+    borderClass = 'border-sky-500 bg-sky-500/15 ring-2 ring-emerald-500/80'
+  } else if (isMultiSelected) {
+    borderClass = 'border-sky-400 bg-sky-500/15'
+  } else if (isPreview) {
     borderClass = 'border-sky-500 bg-sky-500/10'
   } else if (isLive) {
     borderClass = 'border-emerald-500 bg-emerald-500/10'
@@ -64,14 +80,15 @@ const SlideThumbnailItem = memo(function SlideThumbnailItem({
       )}
 
       <div
-        role="button"
+        role="option"
+        aria-selected={isSelected}
         tabIndex={0}
-        draggable
-        onClick={() => onSelect(slide.id)}
+        draggable={canDrag}
+        onClick={(e) => onSelect(e, slide.id)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
-            onSelect(slide.id)
+            onSelect(e, slide.id)
           }
         }}
         onContextMenu={(e) => onContextMenu(e, slide.id)}
@@ -79,7 +96,7 @@ const SlideThumbnailItem = memo(function SlideThumbnailItem({
         onDragOver={(e) => onDragOver(e, index)}
         onDrop={(e) => onDrop(e, index)}
         onDragEnd={onDragEnd}
-        className={`group w-full cursor-pointer rounded-md border p-1.5 text-left transition-colors ${borderClass} ${
+        className={`group w-full cursor-pointer rounded-md border p-1.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${borderClass} ${
           isDragging ? 'opacity-40' : ''
         }`}
       >
@@ -100,9 +117,14 @@ const SlideThumbnailItem = memo(function SlideThumbnailItem({
           </span>
 
           <div className="flex items-center gap-1">
-            {isSelected && (
+            {isPreview && (
               <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-400">
                 Preview
+              </span>
+            )}
+            {isMultiSelected && !isPreview && (
+              <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-300">
+                Selected
               </span>
             )}
             {isLive && (
@@ -129,6 +151,8 @@ const SlideThumbnailItem = memo(function SlideThumbnailItem({
 interface SlideSidebarProps {
   slides: Slide[]
   selectedSlideId: string | null
+  selectedSlideIds?: string[]
+  hasSelectedCanvasElements?: boolean
   liveSlideId: string | null
   nextSlideId?: string | null
   collapsed?: boolean
@@ -136,14 +160,21 @@ interface SlideSidebarProps {
   onToggleCollapse?: () => void
   onNewSlide?: (type: SlideType) => void
   onSelectSlide: (id: string) => void
+  onSelectSlideWithMode?: (id: string, mode: 'single' | 'toggle' | 'range') => void
+  onSelectAllSlides?: () => void
+  onClearSlideSelection?: () => void
   onDuplicateSlide: (id: string) => void
+  onDuplicateSlides?: (ids: string[]) => void
   onDeleteSlide: (id: string) => void
+  onDeleteSlides?: (ids: string[]) => void
   onReorderSlides: (fromIndex: number, toIndex: number) => void
 }
 
 export function SlideSidebar({
   slides,
   selectedSlideId,
+  selectedSlideIds,
+  hasSelectedCanvasElements = false,
   liveSlideId,
   nextSlideId = null,
   collapsed = false,
@@ -151,14 +182,53 @@ export function SlideSidebar({
   onToggleCollapse,
   onNewSlide,
   onSelectSlide,
+  onSelectSlideWithMode,
+  onSelectAllSlides,
+  onClearSlideSelection,
   onDuplicateSlide,
+  onDuplicateSlides,
   onDeleteSlide,
+  onDeleteSlides,
   onReorderSlides
 }: SlideSidebarProps): React.JSX.Element {
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null)
   const [dropIndicator, setDropIndicator] = useState<DropIndicator | null>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
+  const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null)
   const listContainerRef = useRef<HTMLDivElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const confirmDialogRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!pendingDeleteIds || pendingDeleteIds.length <= 1) return
+
+    const handleKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setPendingDeleteIds(null)
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    confirmDialogRef.current?.focus()
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [pendingDeleteIds])
+
+  const effectiveSelectedIds = useMemo(() => {
+    const validIds = new Set(slides.map((s) => s.id))
+    const raw =
+      selectedSlideIds && selectedSlideIds.length > 0
+        ? selectedSlideIds
+        : selectedSlideId
+          ? [selectedSlideId]
+          : []
+    return raw.filter((id) => validIds.has(id))
+  }, [slides, selectedSlideIds, selectedSlideId])
+
+  const selectedIdSet = useMemo(() => new Set(effectiveSelectedIds), [effectiveSelectedIds])
+  const multiSelectedCount = effectiveSelectedIds.length
 
   useEffect(() => {
     const targetId = liveSlideId ?? selectedSlideId
@@ -176,28 +246,145 @@ export function SlideSidebar({
     const closeMenu = (): void => setContextMenu(null)
     const handleKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
+        e.preventDefault()
         setContextMenu(null)
+        return
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const items = menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+        if (!items || items.length === 0) return
+        e.preventDefault()
+        const currentIndex = Array.from(items).findIndex((el) => el === document.activeElement)
+        const nextIndex =
+          e.key === 'ArrowDown'
+            ? (currentIndex + 1) % items.length
+            : (currentIndex - 1 + items.length) % items.length
+        items[nextIndex].focus()
       }
     }
 
     window.addEventListener('mousedown', closeMenu)
     window.addEventListener('keydown', handleKeyDown)
+    requestAnimationFrame(() => {
+      const first = menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')
+      first?.focus()
+    })
     return () => {
       window.removeEventListener('mousedown', closeMenu)
       window.removeEventListener('keydown', handleKeyDown)
     }
   }, [contextMenu])
 
+  const requestDelete = (ids: string[]): void => {
+    if (ids.length === 0) return
+    if (ids.length > 1) {
+      setPendingDeleteIds(ids)
+      return
+    }
+    onDeleteSlide(ids[0])
+  }
+
+  const handleDuplicate = (ids: string[]): void => {
+    if (ids.length === 0) return
+    if (ids.length > 1 && onDuplicateSlides) {
+      onDuplicateSlides(ids)
+      return
+    }
+    onDuplicateSlide(ids[0])
+  }
+
+  const confirmPendingDelete = (): void => {
+    if (!pendingDeleteIds || pendingDeleteIds.length === 0) {
+      setPendingDeleteIds(null)
+      return
+    }
+    const ids = pendingDeleteIds
+    setPendingDeleteIds(null)
+    if (onDeleteSlides) {
+      onDeleteSlides(ids)
+    } else {
+      for (const id of ids) onDeleteSlide(id)
+    }
+  }
+
+  const handleSelectThumbnail = (
+    e: React.MouseEvent | React.KeyboardEvent,
+    slideId: string
+  ): void => {
+    if (onSelectSlideWithMode) {
+      if (e.shiftKey) {
+        onSelectSlideWithMode(slideId, 'range')
+      } else if (e.ctrlKey || e.metaKey) {
+        onSelectSlideWithMode(slideId, 'toggle')
+      } else {
+        onSelectSlideWithMode(slideId, 'single')
+      }
+      return
+    }
+    onSelectSlide(slideId)
+  }
+
   const handleContextMenu = (e: React.MouseEvent, slideId: string): void => {
     e.preventDefault()
-    const menuWidth = 148
-    const menuHeight = 84
-    const x = Math.min(e.clientX, window.innerWidth - menuWidth - 8)
-    const y = Math.min(e.clientY, window.innerHeight - menuHeight - 8)
-    setContextMenu({ slideId, x, y })
+    e.stopPropagation()
+
+    let targetIds: string[]
+    if (selectedIdSet.has(slideId)) {
+      targetIds = effectiveSelectedIds
+    } else {
+      targetIds = [slideId]
+      if (onSelectSlideWithMode) {
+        onSelectSlideWithMode(slideId, 'single')
+      } else {
+        onSelectSlide(slideId)
+      }
+    }
+
+    const menuWidth = 204
+    const menuHeight = targetIds.length > 1 ? 84 : 116
+    const x = Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth - 8))
+    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - menuHeight - 8))
+    setContextMenu({ slideId, targetIds, x, y })
+  }
+
+  const handleSidebarKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (isEditableElement(e.target) || contextMenu || pendingDeleteIds) {
+      return
+    }
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      if (slides.length > 0 && onSelectAllSlides) {
+        e.preventDefault()
+        onSelectAllSlides()
+      }
+      return
+    }
+
+    if (e.key === 'Escape') {
+      if (multiSelectedCount > 1 && onClearSlideSelection) {
+        e.preventDefault()
+        onClearSlideSelection()
+      }
+      return
+    }
+
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (hasSelectedCanvasElements) {
+        return
+      }
+      if (effectiveSelectedIds.length > 0) {
+        e.preventDefault()
+        e.stopPropagation()
+        requestDelete(effectiveSelectedIds)
+      }
+    }
   }
 
   const handleDragStart = (e: React.DragEvent, index: number): void => {
+    if (e.shiftKey || e.ctrlKey || e.metaKey || multiSelectedCount > 1) {
+      e.preventDefault()
+      return
+    }
     setDraggedIndex(index)
     e.dataTransfer.effectAllowed = 'move'
     e.dataTransfer.setData('text/plain', String(index))
@@ -256,6 +443,8 @@ export function SlideSidebar({
     )
   }
 
+  const contextIsMulti = (contextMenu?.targetIds.length ?? 0) > 1
+
   return (
     <aside
       style={{ width: `${width}px` }}
@@ -293,9 +482,29 @@ export function SlideSidebar({
         </div>
       </div>
 
+      {multiSelectedCount > 1 && (
+        <div className="flex items-center justify-between border-b border-sky-500/25 bg-sky-500/10 px-3 py-1.5 text-[11px] text-sky-300">
+          <span className="font-medium">{multiSelectedCount} slides selected</span>
+          {onClearSlideSelection && (
+            <button
+              type="button"
+              onClick={onClearSlideSelection}
+              className="cursor-pointer text-[10px] font-medium text-sky-300/80 hover:text-sky-200"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      )}
+
       <div
         ref={listContainerRef}
-        className="flex-1 space-y-2.5 overflow-y-auto p-3"
+        role="listbox"
+        aria-multiselectable="true"
+        aria-label="Slides"
+        tabIndex={-1}
+        onKeyDown={handleSidebarKeyDown}
+        className="flex-1 space-y-2.5 overflow-y-auto p-3 focus:outline-none"
         onDragLeave={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
             setDropIndicator(null)
@@ -312,12 +521,14 @@ export function SlideSidebar({
               key={slide.id}
               slide={slide}
               index={index}
-              isSelected={slide.id === selectedSlideId}
+              isPreview={slide.id === selectedSlideId}
+              isMultiSelected={multiSelectedCount > 1 && selectedIdSet.has(slide.id)}
               isLive={slide.id === liveSlideId}
               isNext={slide.id === nextSlideId}
               isDragging={draggedIndex === index}
+              canDrag={multiSelectedCount <= 1}
               dropPosition={dropIndicator?.targetIndex === index ? dropIndicator.position : null}
-              onSelect={onSelectSlide}
+              onSelect={handleSelectThumbnail}
               onContextMenu={handleContextMenu}
               onDragStart={handleDragStart}
               onDragOver={handleDragOver}
@@ -328,37 +539,118 @@ export function SlideSidebar({
         )}
       </div>
 
-      {contextMenu && (
-        <div
-          role="menu"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-          onMouseDown={(e) => e.stopPropagation()}
-          className="fixed z-50 w-36 rounded-md border border-zinc-700 bg-zinc-900 py-1 shadow-xl"
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onDuplicateSlide(contextMenu.slideId)
-              setContextMenu(null)
-            }}
-            className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+      {contextMenu &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            onMouseDown={(e) => e.stopPropagation()}
+            className="fixed z-50 w-48 rounded-md border border-zinc-700 bg-zinc-900 py-1 shadow-xl"
           >
-            Duplicate
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onDeleteSlide(contextMenu.slideId)
-              setContextMenu(null)
+            {!contextIsMulti && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onSelectSlide(contextMenu.slideId)
+                  setContextMenu(null)
+                  requestAnimationFrame(() => {
+                    const input = document.getElementById('slide-text-input')
+                    if (input instanceof HTMLTextAreaElement) {
+                      input.focus()
+                      input.select()
+                    }
+                  })
+                }}
+                className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-sky-300 hover:bg-zinc-800 focus:bg-zinc-800 focus:outline-none"
+              >
+                Edit Lyrics
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const targetIds = contextMenu.targetIds
+                setContextMenu(null)
+                handleDuplicate(targetIds)
+              }}
+              className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800 focus:bg-zinc-800 focus:outline-none"
+            >
+              {contextIsMulti ? 'Duplicate Selected Slides' : 'Duplicate Slide'}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const targetIds = contextMenu.targetIds
+                setContextMenu(null)
+                requestDelete(targetIds)
+              }}
+              className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-rose-400 hover:bg-zinc-800 focus:bg-zinc-800 focus:outline-none"
+            >
+              {contextIsMulti ? 'Delete Selected Slides' : 'Delete Slide'}
+            </button>
+          </div>,
+          document.body
+        )}
+
+      {pendingDeleteIds &&
+        pendingDeleteIds.length > 1 &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) {
+                setPendingDeleteIds(null)
+              }
             }}
-            className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-rose-400 hover:bg-zinc-800"
           >
-            Delete
-          </button>
-        </div>
-      )}
+            <div
+              ref={confirmDialogRef}
+              tabIndex={-1}
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="bulk-delete-title"
+              className="w-full max-w-xs rounded-lg border border-zinc-700 bg-zinc-900 p-4 shadow-2xl focus:outline-none"
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <h3 id="bulk-delete-title" className="text-sm font-semibold text-zinc-100">
+                Delete {pendingDeleteIds.length} selected slides?
+              </h3>
+              <p className="mt-1.5 text-xs text-zinc-400">
+                This can be undone with Undo. Unrelated slides will be kept.
+              </p>
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    setPendingDeleteIds(null)
+                  }}
+                  className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  data-bulk-delete-confirm="true"
+                  onClick={(e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    confirmPendingDelete()
+                  }}
+                  className="cursor-pointer rounded-md bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
+                >
+                  Delete Slides
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </aside>
   )
 }

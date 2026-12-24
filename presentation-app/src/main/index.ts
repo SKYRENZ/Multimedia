@@ -1,4 +1,5 @@
 import { app, shell, BrowserWindow, ipcMain, nativeImage } from 'electron'
+import { mkdirSync, unlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -6,8 +7,11 @@ import { DisplayManager } from './DisplayManager'
 import { PresentationManager } from './PresentationManager'
 import { MediaManager } from './MediaManager'
 import { MediaTransferManager } from './MediaTransferManager'
+import { SongTransferManager } from './SongTransferManager'
+import { BackupTransferManager } from './BackupTransferManager'
 import { SongManager } from './SongManager'
 import { BibleManager } from './BibleManager'
+import { BiblePackageManager } from './bible/BiblePackageManager'
 import { SettingsManager } from './SettingsManager'
 import { PptxImportManager } from './PptxImportManager'
 import { ThemeManager } from './ThemeManager'
@@ -39,13 +43,44 @@ import type {
 
 MediaManager.registerScheme()
 
+// Configure a dedicated writable Chromium sessionData directory before app ready
+// so Cache/GPUCache files never collide with SELAH's app data or locked folders.
+// userData itself is never moved or modified.
+function configureSessionDataPath(): void {
+  const candidates = [
+    join(app.getPath('userData'), 'chromium-session'),
+    join(app.getPath('temp'), `selah-session-${process.pid}`)
+  ]
+  for (const dir of candidates) {
+    try {
+      mkdirSync(dir, { recursive: true })
+      const probe = join(dir, `.write-probe-${process.pid}`)
+      writeFileSync(probe, 'ok', 'utf-8')
+      unlinkSync(probe)
+      app.setPath('sessionData', dir)
+      return
+    } catch {
+      // Try next writable directory
+    }
+  }
+}
+
+configureSessionDataPath()
+
 let mainWindow: BrowserWindow | null = null
 const displayManager = new DisplayManager()
 const presentationManager = new PresentationManager(displayManager, () => mainWindow)
 const mediaManager = new MediaManager()
 const mediaTransferManager = new MediaTransferManager(mediaManager)
 const songManager = new SongManager()
+const songTransferManager = new SongTransferManager(songManager)
 const bibleManager = new BibleManager()
+const biblePackageManager = new BiblePackageManager(
+  () => mainWindow,
+  () => bibleManager.getBundledIds(),
+  () => bibleManager.reloadUserPackages(),
+  () => bibleManager.getProviderById('helloao-online')
+)
 const settingsManager = new SettingsManager()
 const pptxImportManager = new PptxImportManager()
 const themeManager = new ThemeManager()
@@ -54,6 +89,12 @@ const deckTransferManager = new PresentationDeckTransferManager(
   presentationLibraryManager,
   mediaManager,
   pptxImportManager
+)
+const backupTransferManager = new BackupTransferManager(
+  songManager,
+  mediaManager,
+  presentationLibraryManager,
+  settingsManager
 )
 const updateManager = new UpdateManager(settingsManager, presentationManager, () => mainWindow)
 const compatibilityManager = new CompatibilityManager()
@@ -462,34 +503,89 @@ function registerIpcHandlers(): void {
     return songManager.getDiagnostics()
   })
 
+  ipcMain.handle(IPC_CHANNELS.SONG_EXPORT_ARCHIVE, (_event, songIds?: string[]) => {
+    return songTransferManager.exportSongs(songIds, mainWindow)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SONG_INSPECT_ARCHIVE, (_event, filePath?: string | null) => {
+    return songTransferManager.inspectArchive(filePath, mainWindow)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SONG_IMPORT_ARCHIVE, (_event, options) => {
+    return songTransferManager.importSongs(options)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.BACKUP_GET_SUMMARY, () => {
+    return backupTransferManager.getSummary()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.BACKUP_EXPORT_ARCHIVE, () => {
+    return backupTransferManager.exportBackup(mainWindow)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.BACKUP_INSPECT_ARCHIVE, (_event, filePath?: string | null) => {
+    return backupTransferManager.inspectBackup(filePath, mainWindow)
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.BACKUP_RESTORE_ARCHIVE,
+    (_event, filePath: string, mode: 'merge' | 'replace', confirmReplace?: boolean) => {
+      return backupTransferManager.restoreBackup(filePath, mode, confirmReplace)
+    }
+  )
+
   ipcMain.handle(IPC_CHANNELS.BIBLE_TRANSLATIONS, () => {
-    return bibleManager.listTranslations()
+    return bibleManager.listAllTranslations()
   })
 
   ipcMain.handle(IPC_CHANNELS.BIBLE_BOOKS, (_event, translationId: string) => {
-    return bibleManager.getBooks(translationId)
+    return bibleManager.getBooksAsync(translationId)
   })
 
   ipcMain.handle(
     IPC_CHANNELS.BIBLE_CHAPTER,
     (_event, translationId: string, bookId: string, chapter: number) => {
-      return bibleManager.getChapter(translationId, bookId, chapter)
+      return bibleManager.getChapterAsync(translationId, bookId, chapter)
     }
   )
 
   ipcMain.handle(
     IPC_CHANNELS.BIBLE_LOOKUP_REFERENCE,
     (_event, translationId: string, reference: string) => {
-      return bibleManager.lookupReference(translationId, reference)
+      return bibleManager.lookupReferenceAsync(translationId, reference)
     }
   )
 
   ipcMain.handle(
     IPC_CHANNELS.BIBLE_SEARCH_KEYWORDS,
     (_event, translationId: string, query: string, limit?: number) => {
-      return bibleManager.searchKeywords(translationId, query, limit)
+      return bibleManager.searchKeywordsAsync(translationId, query, limit)
     }
   )
+
+  ipcMain.handle(IPC_CHANNELS.BIBLE_GET_STORAGE_INFO, () => {
+    return biblePackageManager.getStorageInfo()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.BIBLE_IMPORT_PACKAGE, () => {
+    return biblePackageManager.importFromDialog(mainWindow)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.BIBLE_DOWNLOAD_TRANSLATION, (_event, translationId: string) => {
+    return biblePackageManager.downloadTranslation(translationId)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.BIBLE_REMOVE_PACKAGE, async (_event, translationId: string) => {
+    const res = await biblePackageManager.removeTranslation(translationId)
+    return {
+      ...res,
+      storage: await biblePackageManager.getStorageInfo()
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.BIBLE_DOWNLOAD_CANCEL, (_event, translationId: string) => {
+    biblePackageManager.cancelDownload(translationId)
+  })
 
   if (debugManager.isEnabled()) {
     ipcMain.handle(IPC_CHANNELS.DEBUG_GET_SNAPSHOT, () => {

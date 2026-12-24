@@ -51,6 +51,7 @@ interface TopToolbarProps {
   onOpenSettingsTab: (tab: SettingsTabId) => void
   onOpenHelp: () => void
   onOpenThemeEditor: () => void
+  onOpenImportExport?: () => void
   onPresent: () => void
   onStop: () => void
 }
@@ -85,6 +86,7 @@ export function TopToolbar({
   onOpenSettingsTab,
   onOpenHelp,
   onOpenThemeEditor,
+  onOpenImportExport,
   onPresent,
   onStop
 }: TopToolbarProps): React.JSX.Element {
@@ -697,6 +699,19 @@ export function TopToolbar({
               >
                 Stage Display Window
               </button>
+              {onOpenImportExport && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setUtilityMenuOpen(false)
+                    onOpenImportExport()
+                  }}
+                  className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-emerald-300 hover:bg-zinc-800"
+                >
+                  Import &amp; Export
+                </button>
+              )}
               <div className="my-1 border-t border-zinc-800" />
               <button
                 type="button"

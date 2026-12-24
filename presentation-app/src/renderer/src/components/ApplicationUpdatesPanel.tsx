@@ -78,13 +78,32 @@ export function ApplicationUpdatesPanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-xs font-semibold text-zinc-100">
-              StagePresenter v{updateState.currentVersion}
+              SELAH v{updateState.currentVersion}
             </div>
             <div className="text-[11px] text-zinc-400">
-              Target: {updateState.runtimeTarget} · Provider: {updateState.providerLabel} ·
-              Differential:{' '}
+              Target: {updateState.runtimeTarget} · Channel: {updateState.updateChannel} · Provider:{' '}
+              {updateState.providerLabel} · Differential:{' '}
               {updateState.differentialSupported ? 'Supported (blockmap)' : 'Manual / Full'}
             </div>
+            <div className="mt-1 text-[11px] text-zinc-500">
+              Install Verification:{' '}
+              <span
+                className={
+                  updateState.installPathVerified ? 'text-emerald-400' : 'text-amber-300'
+                }
+              >
+                {updateState.installPathVerified ? 'Verified' : 'Path Changed'}
+              </span>
+              {updateState.installPath ? ` · ${updateState.installPath}` : ' · Development mode'}
+            </div>
+            {updateState.duplicateInstallPaths.length > 0 && (
+              <div className="mt-2 rounded border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-200">
+                Additional SELAH installation(s) detected:{' '}
+                {updateState.duplicateInstallPaths.join(', ')}. SELAH does not delete other
+                installations automatically — please remove unused copies manually after checking
+                your shortcuts.
+              </div>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <span className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-zinc-200">

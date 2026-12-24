@@ -1,4 +1,4 @@
 provider: github
 owner: SKYRENZ
 repo: Multimedia
-updaterCacheDirName: presentation-app-updater
+updaterCacheDirName: selah-updater

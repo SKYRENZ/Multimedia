@@ -13,7 +13,8 @@ import {
   unlink,
   writeFile
 } from 'fs/promises'
-import { basename, extname, join } from 'path'
+import { basename, dirname, extname, join } from 'path'
+import { homedir } from 'os'
 import { pathToFileURL } from 'url'
 import { promisify } from 'util'
 import { inflateRaw } from 'zlib'
@@ -33,6 +34,134 @@ const inflateRawAsync = promisify(inflateRaw)
 const MAX_PPTX_BYTES = 200 * 1024 * 1024 // 200 MB
 const MAX_ZIP_ENTRIES = 5000
 const MAX_UNCOMPRESSED_BYTES = 500 * 1024 * 1024 // 500 MB
+const CONVERSION_MAX_BUFFER_BYTES = 10 * 1024 * 1024 // 10 MB
+const MIN_VALID_PDF_BYTES = 101
+
+export function sanitizePathForDiagnostics(filePath: string): string {
+  const home = homedir()
+  if (home && filePath.toLowerCase().startsWith(home.toLowerCase())) {
+    return `<userHome>${filePath.slice(home.length)}`
+  }
+  return filePath
+}
+
+export async function validatePdfFile(
+  pdfPath: string
+): Promise<{ valid: true; sizeBytes: number } | { valid: false; reason: string }> {
+  let st
+  try {
+    st = await stat(pdfPath)
+  } catch (err) {
+    return {
+      valid: false,
+      reason: `PDF output could not be accessed: ${err instanceof Error ? err.message : String(err)}`
+    }
+  }
+  if (!st.isFile()) {
+    return { valid: false, reason: 'PDF output path is not a regular file.' }
+  }
+  if (st.size < MIN_VALID_PDF_BYTES) {
+    return {
+      valid: false,
+      reason: `PDF output is too small (${st.size} bytes; expected > 100 bytes).`
+    }
+  }
+
+  const fh = await open(pdfPath, 'r')
+  try {
+    const header = Buffer.alloc(5)
+    await fh.read(header, 0, 5, 0)
+    if (header.toString('ascii') !== '%PDF-') {
+      return {
+        valid: false,
+        reason: 'PDF output is missing a valid %PDF- file signature.'
+      }
+    }
+
+    const tailSize = Math.min(st.size, 2048)
+    const tail = Buffer.alloc(tailSize)
+    await fh.read(tail, 0, tailSize, st.size - tailSize)
+    if (!tail.toString('latin1').includes('%%EOF')) {
+      return {
+        valid: false,
+        reason: 'PDF output appears truncated (missing %%EOF trailer).'
+      }
+    }
+  } finally {
+    await fh.close()
+  }
+
+  return { valid: true, sizeBytes: st.size }
+}
+
+export async function selectWindowsLibreOfficeExecutable(
+  candidateExePath: string
+): Promise<{ executable: string | null; reason?: string }> {
+  if (process.platform !== 'win32') {
+    return { executable: candidateExePath }
+  }
+  const programDir = dirname(candidateExePath)
+  const sofficeBin = join(programDir, 'soffice.bin')
+  try {
+    const binStat = await stat(sofficeBin)
+    if (!binStat.isFile() || binStat.size === 0) {
+      return { executable: null, reason: 'Companion runtime soffice.bin is empty or invalid.' }
+    }
+  } catch {
+    return {
+      executable: null,
+      reason: 'Companion runtime soffice.bin is missing alongside LibreOffice launcher.'
+    }
+  }
+
+  const sofficeCom = join(programDir, 'soffice.com')
+  try {
+    const comStat = await stat(sofficeCom)
+    if (comStat.isFile() && comStat.size > 0) {
+      return { executable: sofficeCom }
+    }
+  } catch {
+    // Fall back to soffice.exe below
+  }
+
+  try {
+    const exeStat = await stat(candidateExePath)
+    if (exeStat.isFile() && exeStat.size > 0) {
+      return { executable: candidateExePath }
+    }
+  } catch {
+    // Missing
+  }
+
+  return { executable: null, reason: 'Neither soffice.com nor soffice.exe is accessible.' }
+}
+
+async function terminateProcessTree(child: ChildProcess | null): Promise<void> {
+  if (!child || child.exitCode !== null || !child.pid) return
+  if (process.platform === 'win32') {
+    await execFileAsync('taskkill', ['/pid', String(child.pid), '/t', '/f']).catch(() => undefined)
+    return
+  }
+  try {
+    child.kill('SIGTERM')
+  } catch {
+    return
+  }
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      try {
+        if (child.exitCode === null) child.kill('SIGKILL')
+      } catch {
+        // Already exited
+      }
+      resolve()
+    }, 1500)
+    child.once('exit', () => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
+}
 const THUMB_WIDTH = 320
 
 interface ZipEntry {
@@ -165,6 +294,7 @@ export class PptxImportManager {
   private catalog: ImportedPresentationMeta[] = []
   private catalogWriteBlocked = false
   private activeChild: ChildProcess | null = null
+  private activeFallbackWindow: BrowserWindow | null = null
   private isImporting = false
   private canceled = false
   private initialized = false
@@ -259,8 +389,10 @@ export class PptxImportManager {
 
   public cancelActiveImport(): void {
     this.canceled = true
-    if (this.activeChild && !this.activeChild.killed) {
-      this.activeChild.kill()
+    void terminateProcessTree(this.activeChild)
+    if (this.activeFallbackWindow && !this.activeFallbackWindow.isDestroyed()) {
+      this.activeFallbackWindow.destroy()
+      this.activeFallbackWindow = null
     }
   }
 
@@ -401,7 +533,7 @@ export class PptxImportManager {
           canceled: false,
           dependencyMissing: true,
           missingDependencyMessage:
-            'Bundled LibreOffice runtime was not found and no system LibreOffice installation was detected. Ensure the bundled converters folder is intact or install LibreOffice, then click Retry.',
+            'LibreOffice is not installed or is incomplete. Open Settings → Storage → Optional Dependencies to install or repair LibreOffice, then click Retry.',
           error: 'Offline PowerPoint converter is unavailable.',
           preview: null
         }
@@ -409,15 +541,19 @@ export class PptxImportManager {
 
       const presentationId = randomUUID()
       const tempDir = join(app.getPath('temp'), `stagepresenter-pptx-${presentationId}`)
-      const profileDir = join(tempDir, 'lo-profile')
+      const profileDir = join(app.getPath('userData'), 'lo-converter-profile')
       const outAssetsDir = join(this.assetsDir, presentationId)
       const outThumbsDir = join(this.thumbsDir, presentationId)
 
       try {
         await mkdir(tempDir, { recursive: true })
         await mkdir(profileDir, { recursive: true })
+        await rm(join(profileDir, '.lock'), { force: true }).catch(() => undefined)
         await mkdir(outAssetsDir, { recursive: true })
         await mkdir(outThumbsDir, { recursive: true })
+
+        const stagedPptxPath = join(tempDir, 'input.pptx')
+        await copyFile(filePath, stagedPptxPath)
 
         onProgress({
           stage: 'converting-pdf',
@@ -425,7 +561,7 @@ export class PptxImportManager {
           indeterminate: true
         })
 
-        const pdfPath = await this.convertPptxToPdf(lo.path, filePath, tempDir, profileDir)
+        const pdfPath = await this.convertPptxToPdf(lo.path, stagedPptxPath, tempDir, profileDir)
         if (this.canceled) {
           throw new Error('Import canceled by user.')
         }
@@ -534,8 +670,24 @@ export class PptxImportManager {
           preview: null
         }
       } finally {
+        const runningChild = this.activeChild
         this.activeChild = null
-        await rm(tempDir, { recursive: true, force: true }).catch(() => undefined)
+        if (runningChild && runningChild.exitCode === null) {
+          await terminateProcessTree(runningChild)
+        }
+        try {
+          await rm(tempDir, { recursive: true, force: true })
+        } catch (cleanupErr) {
+          debugManager.record({
+            level: 'warning',
+            source: 'PptxImportManager',
+            functionName: 'importWithDialog',
+            operation: 'PPTX Import',
+            stage: 'Cleanup',
+            message: `Failed to remove temporary conversion directory (${sanitizePathForDiagnostics(tempDir)}): ${cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr)}`,
+            error: cleanupErr
+          })
+        }
       }
     } finally {
       this.isImporting = false
@@ -650,9 +802,27 @@ export class PptxImportManager {
     if (this.dependencyManager) {
       const resolved = await this.dependencyManager.resolveLibreOffice()
       if (resolved.path) {
-        return {
-          path: resolved.path,
-          source: resolved.source === 'none' ? 'none' : resolved.source
+        if (process.platform === 'win32') {
+          const selected = await selectWindowsLibreOfficeExecutable(resolved.path)
+          if (selected.executable) {
+            return {
+              path: selected.executable,
+              source: resolved.source === 'none' ? 'none' : resolved.source
+            }
+          }
+          debugManager.record({
+            level: 'warning',
+            source: 'PptxImportManager',
+            functionName: 'findLibreOffice',
+            operation: 'PPTX Import',
+            stage: 'Converter Resolution',
+            message: `Managed LibreOffice skipped (${sanitizePathForDiagnostics(resolved.path)}): ${selected.reason ?? 'invalid'}`
+          })
+        } else {
+          return {
+            path: resolved.path,
+            source: resolved.source === 'none' ? 'none' : resolved.source
+          }
         }
       }
     }
@@ -756,57 +926,133 @@ export class PptxImportManager {
     }
   }
 
-  private convertPptxToPdf(
+  private async convertPptxToPdf(
     sofficePath: string,
     pptxPath: string,
     outDir: string,
-    profileDir: string
+    profileDir: string,
+    attempt = 1
   ): Promise<string> {
     const profileUri = pathToFileURL(profileDir).href
+    const startedAt = Date.now()
     return new Promise((resolve, reject) => {
       const child = execFile(
         sofficePath,
         [
           '--headless',
+          '--nologo',
+          '--nodefault',
+          '--nofirststartwizard',
           '--norestore',
           '--nolockcheck',
           `-env:UserInstallation=${profileUri}`,
           '--convert-to',
-          'pdf',
+          'pdf:impress_pdf_Export',
           '--outdir',
           outDir,
           pptxPath
         ],
-        { timeout: 120_000 },
-        async (error, _stdout, stderr) => {
+        { timeout: 120_000, maxBuffer: CONVERSION_MAX_BUFFER_BYTES, cwd: outDir },
+        async (error, stdout, stderr) => {
+          const durationMs = Date.now() - startedAt
+          const exitCode = child.exitCode
+          const signal = child.signalCode
+          const outText = (stdout ?? '').toString().trim().slice(0, 1000)
+          const errText = (stderr ?? '').toString().trim().slice(0, 1000)
           this.activeChild = null
+
+          // Retry once on LibreOffice first-run profile bootstrap exit codes (1 or 81)
+          if (
+            error &&
+            !error.killed &&
+            !this.canceled &&
+            attempt === 1 &&
+            (exitCode === 1 || exitCode === 81)
+          ) {
+            debugManager.record({
+              level: 'warning',
+              source: 'PptxImportManager',
+              functionName: 'convertPptxToPdf',
+              operation: 'PPTX Import',
+              stage: 'LibreOffice retry',
+              message: `First attempt exited with code ${exitCode} after ${durationMs}ms; retrying once with initialized profile.`
+            })
+            await rm(join(profileDir, '.lock'), { force: true }).catch(() => undefined)
+            try {
+              const retried = await this.convertPptxToPdf(
+                sofficePath,
+                pptxPath,
+                outDir,
+                profileDir,
+                2
+              )
+              resolve(retried)
+            } catch (retryErr) {
+              reject(retryErr)
+            }
+            return
+          }
+
           if (error) {
+            if (error.killed) {
+              await terminateProcessTree(child)
+            }
+            const detail = errText || outText || error.message
             debugManager.record({
               level: 'error',
               source: 'PptxImportManager',
               functionName: 'convertPptxToPdf',
               operation: 'PPTX Import',
               stage: 'LibreOffice conversion',
-              message: stderr?.trim() || error.message,
+              message: `exec=${sanitizePathForDiagnostics(sofficePath)} attempt=${attempt} exit=${exitCode ?? 'n/a'} signal=${signal ?? 'none'} durationMs=${durationMs} input=${sanitizePathForDiagnostics(pptxPath)} outDir=${sanitizePathForDiagnostics(outDir)} detail=${detail}`,
               error
             })
             reject(
               new Error(
                 error.killed
-                  ? 'PowerPoint conversion timed out.'
-                  : 'LibreOffice failed to convert this presentation to PDF.'
+                  ? 'PowerPoint conversion timed out after 2 minutes.'
+                  : `LibreOffice failed to convert this presentation to PDF (exit ${exitCode ?? 'error'}): ${errText || error.message}`
               )
             )
             return
           }
+
           try {
             const files = await readdir(outDir)
             const pdfName = files.find((f) => f.toLowerCase().endsWith('.pdf'))
             if (!pdfName) {
-              reject(new Error('PDF output was not produced by LibreOffice.'))
+              debugManager.record({
+                level: 'error',
+                source: 'PptxImportManager',
+                functionName: 'convertPptxToPdf',
+                operation: 'PPTX Import',
+                stage: 'LibreOffice output check',
+                message: `No PDF produced. exec=${sanitizePathForDiagnostics(sofficePath)} exit=${exitCode ?? 0} durationMs=${durationMs} stdout=${outText || '(empty)'} stderr=${errText || '(empty)'}`
+              })
+              reject(
+                new Error(
+                  `PDF output was not produced by LibreOffice${errText ? `: ${errText}` : '. Verify LibreOffice in Settings → Storage → Optional Dependencies.'}`
+                )
+              )
               return
             }
-            resolve(join(outDir, pdfName))
+
+            const pdfPath = join(outDir, pdfName)
+            const validation = await validatePdfFile(pdfPath)
+            if (!validation.valid) {
+              debugManager.record({
+                level: 'error',
+                source: 'PptxImportManager',
+                functionName: 'convertPptxToPdf',
+                operation: 'PPTX Import',
+                stage: 'PDF validation',
+                message: `${validation.reason} exec=${sanitizePathForDiagnostics(sofficePath)} durationMs=${durationMs} stderr=${errText || '(empty)'}`
+              })
+              reject(new Error(`Generated PDF failed validation: ${validation.reason}`))
+              return
+            }
+
+            resolve(pdfPath)
           } catch (readErr) {
             reject(readErr)
           }
@@ -825,6 +1071,7 @@ export class PptxImportManager {
     if (pdftoppmPath) {
       try {
         const prefix = join(tempDir, 'page')
+        const popplerBinDir = dirname(pdftoppmPath)
         const env =
           process.platform === 'darwin'
             ? {
@@ -836,9 +1083,16 @@ export class PptxImportManager {
                   .filter(Boolean)
                   .join(':')
               }
-            : process.env
+            : process.platform === 'win32'
+              ? {
+                  ...process.env,
+                  PATH: [popplerBinDir, process.env.PATH ?? ''].filter(Boolean).join(';')
+                }
+              : process.env
         await execFileAsync(pdftoppmPath, ['-png', '-r', '150', pdfPath, prefix], {
           timeout: 120_000,
+          maxBuffer: CONVERSION_MAX_BUFFER_BYTES,
+          cwd: popplerBinDir,
           env
         })
         const files = (await readdir(tempDir))
@@ -847,16 +1101,65 @@ export class PptxImportManager {
         if (files.length > 0) {
           return files.map((f) => join(tempDir, f))
         }
-      } catch {
-        // Fallback to Chromium offscreen PDF rendering
+        debugManager.record({
+          level: 'warning',
+          source: 'PptxImportManager',
+          functionName: 'renderPdfToPngs',
+          operation: 'PPTX Import',
+          stage: 'Poppler rasterization',
+          message: `Poppler exited cleanly but produced no page-*.png files for ${sanitizePathForDiagnostics(pdfPath)}. Falling back to Chromium PDF renderer.`
+        })
+      } catch (popplerErr) {
+        const errObj = popplerErr as NodeJS.ErrnoException & {
+          stderr?: string
+          stdout?: string
+          killed?: boolean
+        }
+        const stderrText = (errObj.stderr ?? '').trim().slice(0, 800)
+        const stdoutText = (errObj.stdout ?? '').trim().slice(0, 400)
+        const category = errObj.killed
+          ? 'timeout'
+          : errObj.code === 'EACCES'
+            ? 'permission-error'
+            : errObj.code === 'ENOENT'
+              ? 'missing-executable'
+              : /dylib|dll|shared librar/i.test(stderrText)
+                ? 'missing-runtime-library'
+                : 'rasterization-error'
+        debugManager.record({
+          level: 'warning',
+          source: 'PptxImportManager',
+          functionName: 'renderPdfToPngs',
+          operation: 'PPTX Import',
+          stage: `Poppler rasterization (${category})`,
+          message: `${errObj.message} (code=${errObj.code ?? 'n/a'})${stdoutText ? ` | stdout: ${stdoutText}` : ''}${stderrText ? ` | stderr: ${stderrText}` : ''}. Falling back to Chromium PDF renderer.`,
+          error: popplerErr
+        })
       }
+    } else {
+      debugManager.record({
+        level: 'warning',
+        source: 'PptxImportManager',
+        functionName: 'renderPdfToPngs',
+        operation: 'PPTX Import',
+        stage: 'Poppler resolution',
+        message:
+          'Poppler (pdftoppm) not found. Falling back to Chromium PDF renderer. Install Poppler in Settings → Storage → Optional Dependencies for faster, higher-accuracy slide rendering.'
+      })
     }
 
-    // Fallback: convert PDF pages via LibreOffice -> HTML/images or soffice per-page?
-    // Even cleaner: render each PDF page in a hidden offscreen Chromium BrowserWindow
+    // Fallback: render each PDF page in a hidden offscreen Chromium BrowserWindow
+    // Uses an in-memory session partition so it never contends with disk Cache/GPUCache locks.
     const width = Math.round(1080 * (inspection.widthRatio / inspection.heightRatio))
     const height = 1080
     const pngPaths: string[] = []
+    const PAGE_LOAD_TIMEOUT_MS = 15_000
+    const CAPTURE_TIMEOUT_MS = 10_000
+
+    if (this.activeFallbackWindow && !this.activeFallbackWindow.isDestroyed()) {
+      this.activeFallbackWindow.destroy()
+      this.activeFallbackWindow = null
+    }
 
     const win = new BrowserWindow({
       width,
@@ -864,22 +1167,107 @@ export class PptxImportManager {
       show: false,
       webPreferences: {
         offscreen: true,
-        plugins: true
+        plugins: true,
+        partition: 'pptx-pdf-render'
       }
     })
+    this.activeFallbackWindow = win
+
+    const withTimeout = <T>(promise: Promise<T>, ms: number, label: string): Promise<T> => {
+      let timer: ReturnType<typeof setTimeout> | null = null
+      const timeout = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms.`)), ms)
+      })
+      return Promise.race([promise, timeout]).finally(() => {
+        if (timer) clearTimeout(timer)
+      })
+    }
 
     try {
       for (let page = 1; page <= inspection.slideCount; page++) {
-        if (this.canceled) break
+        if (this.canceled || win.isDestroyed()) break
+        // Navigate through about:blank on pages 2+ so Chromium performs a full document
+        // load (firing did-finish-load) and respects the new #page=N fragment.
+        if (page > 1) {
+          await withTimeout(
+            win.loadURL('about:blank'),
+            5_000,
+            `Chromium blank reset (page ${page})`
+          )
+        }
         const fileUrl = `${pathToFileURL(pdfPath).href}#page=${page}&toolbar=0&navpanes=0&scrollbar=0&view=Fit`
-        await win.loadURL(fileUrl)
-        await new Promise((r) => setTimeout(r, 350))
-        const img = await win.webContents.capturePage()
+
+        await withTimeout(
+          new Promise<void>((resolve, reject) => {
+            const onFinish = (): void => {
+              cleanup()
+              resolve()
+            }
+            const onFail = (_e: Electron.Event, code: number, desc: string): void => {
+              cleanup()
+              reject(new Error(`Failed to load PDF page ${page} (${code}: ${desc})`))
+            }
+            const onGone = (
+              _e: Electron.Event,
+              details: Electron.RenderProcessGoneDetails
+            ): void => {
+              cleanup()
+              reject(
+                new Error(`PDF renderer exited while loading page ${page} (${details.reason})`)
+              )
+            }
+            const cleanup = (): void => {
+              if (!win.isDestroyed()) {
+                win.webContents.removeListener('did-finish-load', onFinish)
+                win.webContents.removeListener('did-fail-load', onFail)
+                win.webContents.removeListener('render-process-gone', onGone)
+              }
+            }
+
+            win.webContents.once('did-finish-load', onFinish)
+            win.webContents.once('did-fail-load', onFail)
+            win.webContents.once('render-process-gone', onGone)
+            win.loadURL(fileUrl).catch((err) => {
+              cleanup()
+              reject(err)
+            })
+          }),
+          PAGE_LOAD_TIMEOUT_MS,
+          `Chromium PDF load (page ${page})`
+        )
+
+        if (this.canceled || win.isDestroyed()) break
+
+        // Brief settle after did-finish-load for PDF plugin rasterization
+        await new Promise((r) => setTimeout(r, 250))
+
+        const img = await withTimeout(
+          win.webContents.capturePage(),
+          CAPTURE_TIMEOUT_MS,
+          `Chromium PDF capture (page ${page})`
+        )
+        if (img.isEmpty()) {
+          throw new Error(`Chromium PDF fallback captured an empty image for slide ${page}.`)
+        }
         const outPath = join(tempDir, `slide-${page}.png`)
         await writeFile(outPath, img.toPNG())
         pngPaths.push(outPath)
       }
+    } catch (fallbackErr) {
+      debugManager.record({
+        level: 'error',
+        source: 'PptxImportManager',
+        functionName: 'renderPdfToPngs',
+        operation: 'PPTX Import',
+        stage: 'Chromium PDF fallback',
+        message: fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr),
+        error: fallbackErr
+      })
+      throw fallbackErr
     } finally {
+      if (this.activeFallbackWindow === win) {
+        this.activeFallbackWindow = null
+      }
       if (!win.isDestroyed()) win.destroy()
     }
 

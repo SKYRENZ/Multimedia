@@ -1,9 +1,17 @@
 import type {
   AppSettings,
+  BackupArchivePreview,
+  BackupExportResult,
+  BackupExportSummary,
+  BackupRestoreMode,
+  BackupRestoreResult,
   BibleBookSummary,
   BibleChapterData,
+  BibleDownloadProgress,
+  BiblePackageActionResult,
   BiblePassageResult,
   BibleSearchHit,
+  BibleStorageInfo,
   BibleTranslationMeta,
   DeckArchivePreview,
   DeckExportResult,
@@ -49,6 +57,10 @@ import type {
   Slide,
   SlideStyle,
   Song,
+  SongArchivePreview,
+  SongExportResult,
+  SongImportOptions,
+  SongImportResult,
   SongLibraryLoadResult,
   SongPersistenceDiagnostics,
   StageDisplayState,
@@ -135,11 +147,24 @@ export const IPC_CHANNELS = {
   SONGS_SAVE: 'songs:save',
   SONGS_DELETE: 'songs:delete',
   SONGS_DIAGNOSTICS: 'songs:diagnostics',
+  SONG_EXPORT_ARCHIVE: 'song-transfer:export',
+  SONG_INSPECT_ARCHIVE: 'song-transfer:inspect',
+  SONG_IMPORT_ARCHIVE: 'song-transfer:import',
+  BACKUP_GET_SUMMARY: 'backup-transfer:summary',
+  BACKUP_EXPORT_ARCHIVE: 'backup-transfer:export',
+  BACKUP_INSPECT_ARCHIVE: 'backup-transfer:inspect',
+  BACKUP_RESTORE_ARCHIVE: 'backup-transfer:restore',
   BIBLE_TRANSLATIONS: 'bible:translations',
   BIBLE_BOOKS: 'bible:books',
   BIBLE_CHAPTER: 'bible:chapter',
   BIBLE_LOOKUP_REFERENCE: 'bible:lookup-reference',
   BIBLE_SEARCH_KEYWORDS: 'bible:search-keywords',
+  BIBLE_GET_STORAGE_INFO: 'bible:get-storage-info',
+  BIBLE_IMPORT_PACKAGE: 'bible:import-package',
+  BIBLE_DOWNLOAD_TRANSLATION: 'bible:download-translation',
+  BIBLE_REMOVE_PACKAGE: 'bible:remove-package',
+  BIBLE_DOWNLOAD_CANCEL: 'bible:download-cancel',
+  BIBLE_DOWNLOAD_PROGRESS: 'bible:download-progress',
   DEBUG_GET_SNAPSHOT: 'debug:get-snapshot',
   DEBUG_CLEAR: 'debug:clear',
   DIAGNOSTICS_GET_SNAPSHOT: 'diagnostics:get-snapshot',
@@ -240,6 +265,17 @@ export interface PresentationApi {
   saveSong: (song: Song) => Promise<SaveSongResult>
   deleteSong: (songId: string) => Promise<DeleteSongResult>
   getSongDiagnostics: () => Promise<SongPersistenceDiagnostics>
+  exportSongsArchive: (songIds?: string[]) => Promise<SongExportResult>
+  inspectSongsArchive: (filePath?: string | null) => Promise<SongArchivePreview>
+  importSongsArchive: (options: SongImportOptions) => Promise<SongImportResult>
+  getBackupSummary: () => Promise<BackupExportSummary>
+  exportBackupArchive: () => Promise<BackupExportResult>
+  inspectBackupArchive: (filePath?: string | null) => Promise<BackupArchivePreview>
+  restoreBackupArchive: (
+    filePath: string,
+    mode: BackupRestoreMode,
+    confirmReplace?: boolean
+  ) => Promise<BackupRestoreResult>
   listBibleTranslations: () => Promise<BibleTranslationMeta[]>
   getBibleBooks: (translationId: string) => Promise<BibleBookSummary[]>
   getBibleChapter: (
@@ -253,6 +289,12 @@ export interface PresentationApi {
     query: string,
     limit?: number
   ) => Promise<BibleSearchHit[]>
+  getBibleStorageInfo: () => Promise<BibleStorageInfo>
+  importBiblePackage: () => Promise<BiblePackageActionResult>
+  downloadBibleTranslation: (translationId: string) => Promise<BiblePackageActionResult>
+  removeBiblePackage: (translationId: string) => Promise<BiblePackageActionResult>
+  cancelBibleDownload: (translationId: string) => Promise<void>
+  onBibleDownloadProgress: (callback: (progress: BibleDownloadProgress) => void) => () => void
   getDebugSnapshot?: () => Promise<MainDebugSnapshot>
   clearDebugEvents?: () => Promise<void>
   getDiagnosticSnapshot: () => Promise<DiagnosticSnapshot>

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import { IPC_CHANNELS, type PresentationApi } from '../shared/ipc'
 import type {
   AppSettings,
+  BibleDownloadProgress,
   DeckTransferProgress,
   DiagnosticCategory,
   DiagnosticProgress,
@@ -242,6 +243,24 @@ const api: PresentationApi = {
 
   getSongDiagnostics: () => ipcRenderer.invoke(IPC_CHANNELS.SONGS_DIAGNOSTICS),
 
+  exportSongsArchive: (songIds?: string[]) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SONG_EXPORT_ARCHIVE, songIds),
+
+  inspectSongsArchive: (filePath?: string | null) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SONG_INSPECT_ARCHIVE, filePath),
+
+  importSongsArchive: (options) => ipcRenderer.invoke(IPC_CHANNELS.SONG_IMPORT_ARCHIVE, options),
+
+  getBackupSummary: () => ipcRenderer.invoke(IPC_CHANNELS.BACKUP_GET_SUMMARY),
+
+  exportBackupArchive: () => ipcRenderer.invoke(IPC_CHANNELS.BACKUP_EXPORT_ARCHIVE),
+
+  inspectBackupArchive: (filePath?: string | null) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BACKUP_INSPECT_ARCHIVE, filePath),
+
+  restoreBackupArchive: (filePath: string, mode: 'merge' | 'replace', confirmReplace?: boolean) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BACKUP_RESTORE_ARCHIVE, filePath, mode, confirmReplace),
+
   listBibleTranslations: () => ipcRenderer.invoke(IPC_CHANNELS.BIBLE_TRANSLATIONS),
 
   getBibleBooks: (translationId: string) =>
@@ -255,6 +274,29 @@ const api: PresentationApi = {
 
   searchBibleKeywords: (translationId: string, query: string, limit?: number) =>
     ipcRenderer.invoke(IPC_CHANNELS.BIBLE_SEARCH_KEYWORDS, translationId, query, limit),
+
+  getBibleStorageInfo: () => ipcRenderer.invoke(IPC_CHANNELS.BIBLE_GET_STORAGE_INFO),
+
+  importBiblePackage: () => ipcRenderer.invoke(IPC_CHANNELS.BIBLE_IMPORT_PACKAGE),
+
+  downloadBibleTranslation: (translationId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BIBLE_DOWNLOAD_TRANSLATION, translationId),
+
+  removeBiblePackage: (translationId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BIBLE_REMOVE_PACKAGE, translationId),
+
+  cancelBibleDownload: (translationId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.BIBLE_DOWNLOAD_CANCEL, translationId),
+
+  onBibleDownloadProgress: (callback: (progress: BibleDownloadProgress) => void) => {
+    const listener = (_event: IpcRendererEvent, progress: BibleDownloadProgress): void => {
+      callback(progress)
+    }
+    ipcRenderer.on(IPC_CHANNELS.BIBLE_DOWNLOAD_PROGRESS, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.BIBLE_DOWNLOAD_PROGRESS, listener)
+    }
+  },
 
   ...(process.env.NODE_ENV === 'development'
     ? {

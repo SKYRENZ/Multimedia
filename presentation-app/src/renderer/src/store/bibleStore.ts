@@ -27,6 +27,7 @@ interface BibleStoreState {
   errorMessage: string | null
   isLoading: boolean
   initialize: () => Promise<void>
+  refreshTranslations: () => Promise<void>
   selectTranslation: (translationId: string) => Promise<void>
   selectBook: (bookId: string) => Promise<void>
   selectChapter: (chapterNumber: number) => Promise<void>
@@ -69,11 +70,27 @@ export const useBibleStore = create<BibleStoreState>((set, get) => ({
         })
         return
       }
-      const firstId = translations[0].id
-      set({ translations, selectedTranslationId: firstId })
-      await get().selectTranslation(firstId)
+      let savedId: string | null = null
+      try {
+        savedId = window.localStorage.getItem('selah:bible-translation')
+      } catch {
+        savedId = null
+      }
+      const preferred =
+        savedId && translations.some((t) => t.id === savedId) ? savedId : translations[0].id
+      set({ translations, selectedTranslationId: preferred })
+      await get().selectTranslation(preferred)
     } catch {
       set({ isLoading: false, errorMessage: 'Failed to load offline Bible translations.' })
+    }
+  },
+
+  refreshTranslations: async () => {
+    try {
+      const translations = await window.api.listBibleTranslations()
+      set({ translations })
+    } catch {
+      // Keep existing translations if refresh fails
     }
   },
 

@@ -9,8 +9,14 @@ import type {
 import { useBibleStore } from '../store/bibleStore'
 import { useThemeStore } from '../store/themeStore'
 import { generateBibleSlides, type BibleSplitMode } from '../utils/bibleSlides'
+import {
+  extractBibleLanguages,
+  filterTranslationsByLanguage,
+  normalizeLanguageKey
+} from '../utils/bibleLanguages'
 import { SlideRenderer } from './SlideRenderer'
 import { ColorControl } from './ColorControl'
+import { BibleLibraryModal } from './BibleLibraryModal'
 
 const FONT_FAMILIES: FontFamily[] = ['Arial', 'Georgia', 'Times New Roman', 'Verdana', 'Tahoma']
 
@@ -66,6 +72,7 @@ export function BibleView({
   const isLoading = useBibleStore((s) => s.isLoading)
 
   const initialize = useBibleStore((s) => s.initialize)
+  const refreshTranslations = useBibleStore((s) => s.refreshTranslations)
   const selectTranslation = useBibleStore((s) => s.selectTranslation)
   const selectBook = useBibleStore((s) => s.selectBook)
   const selectChapter = useBibleStore((s) => s.selectChapter)
@@ -84,10 +91,54 @@ export function BibleView({
   const [referenceInput, setReferenceInput] = useState('')
   const [keywordInput, setKeywordInput] = useState('')
   const [previewSlideIndex, setPreviewSlideIndex] = useState(0)
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  const [selectedLanguageKey, setSelectedLanguageKey] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('selah:bible-language') ?? ''
+    } catch {
+      return ''
+    }
+  })
 
   useEffect(() => {
     void initialize()
   }, [initialize])
+
+  const languages = useMemo(() => extractBibleLanguages(translations), [translations])
+
+  const activeLanguageKey = useMemo(() => {
+    if (selectedLanguageKey && languages.some((l) => l.key === selectedLanguageKey)) {
+      return selectedLanguageKey
+    }
+    const activeTrans = translations.find((t) => t.id === selectedTranslationId)
+    if (activeTrans) return normalizeLanguageKey(activeTrans.language)
+    return languages[0]?.key ?? 'english'
+  }, [selectedLanguageKey, languages, translations, selectedTranslationId])
+
+  const languageTranslations = useMemo(
+    () => filterTranslationsByLanguage(translations, activeLanguageKey),
+    [translations, activeLanguageKey]
+  )
+
+  const handleSelectLanguage = (langKey: string): void => {
+    setSelectedLanguageKey(langKey)
+    try {
+      window.localStorage.setItem('selah:bible-language', langKey)
+    } catch {
+      // Ignore storage quota/access errors
+    }
+    const matching = filterTranslationsByLanguage(translations, langKey)
+    if (matching.length > 0 && !matching.some((t) => t.id === selectedTranslationId)) {
+      const preferredOffline = matching.find((t) => t.offlineAvailable !== false) ?? matching[0]
+      setPreviewSlideIndex(0)
+      void selectTranslation(preferredOffline.id)
+      try {
+        window.localStorage.setItem('selah:bible-translation', preferredOffline.id)
+      } catch {
+        // Ignore
+      }
+    }
+  }
 
   const selectedTranslation = useMemo(
     () => translations.find((t) => t.id === selectedTranslationId) ?? null,
@@ -134,22 +185,60 @@ export function BibleView({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-zinc-950 text-zinc-100">
       {/* TOP BAR: Translation, Reference Lookup, Keyword Search */}
       <div className="flex flex-wrap items-center gap-3 border-b border-zinc-800 bg-zinc-900/50 px-4 py-2.5">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="bible-language-select" className="text-xs font-medium text-zinc-400">
+            Language
+          </label>
+          <select
+            id="bible-language-select"
+            value={activeLanguageKey}
+            onChange={(e) => handleSelectLanguage(e.target.value)}
+            className="max-w-44 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+          >
+            {languages.map((lang) => (
+              <option key={lang.key} value={lang.key}>
+                {lang.label} ({lang.count})
+              </option>
+            ))}
+          </select>
+
           <label htmlFor="bible-translation-select" className="text-xs font-medium text-zinc-400">
-            Translation
+            Version
           </label>
           <select
             id="bible-translation-select"
             value={selectedTranslationId ?? ''}
-            onChange={(e) => void selectTranslation(e.target.value)}
-            className="rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+            onChange={(e) => {
+              const id = e.target.value
+              setPreviewSlideIndex(0)
+              void selectTranslation(id)
+              try {
+                window.localStorage.setItem('selah:bible-translation', id)
+              } catch {
+                // Ignore
+              }
+            }}
+            className="max-w-64 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
           >
-            {translations.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.abbreviation} — {t.name}
-              </option>
-            ))}
+            {languageTranslations.length === 0 ? (
+              <option value="">No versions available</option>
+            ) : (
+              languageTranslations.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.abbreviation} — {t.name}
+                  {t.offlineAvailable === false ? ' (Online)' : ''}
+                </option>
+              ))
+            )}
           </select>
+          <button
+            type="button"
+            onClick={() => setLibraryOpen(true)}
+            title="Open Bible Translation Library"
+            className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+          >
+            Library
+          </button>
         </div>
 
         <form
@@ -679,6 +768,17 @@ export function BibleView({
           </div>
         </aside>
       </div>
+      <BibleLibraryModal
+        isOpen={libraryOpen}
+        translations={translations}
+        selectedTranslationId={selectedTranslationId}
+        onSelectTranslation={(id) => {
+          setPreviewSlideIndex(0)
+          void selectTranslation(id)
+        }}
+        onLibraryChanged={() => void refreshTranslations()}
+        onClose={() => setLibraryOpen(false)}
+      />
     </div>
   )
 }

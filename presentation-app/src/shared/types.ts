@@ -109,6 +109,7 @@ export interface SongSlideSource {
   sectionId: string
   partIndex?: number
   totalParts?: number
+  isTitleSlide?: boolean
 }
 
 export type SectionSplitMode = 'new-slide' | 'continue-if-fits' | 'keep-whole'
@@ -146,11 +147,13 @@ export interface TextSlide {
   horizontalAlign: HorizontalAlign
   verticalAlign: VerticalAlign
   lineHeight?: number
+  paragraphSpacing?: number
   textShadow?: boolean
   marginX?: number
   marginY?: number
   maxWidthPercent?: number
   hasCustomStyleOverride?: boolean
+  hasLyricEdits?: boolean
   transition?: SlideTransition
   elements?: SlideElement[]
   source?: SongSlideSource
@@ -178,16 +181,24 @@ export interface BibleSlide {
   showReference: boolean
   showTranslation: boolean
   lineHeight?: number
+  paragraphSpacing?: number
   textShadow?: boolean
   marginX?: number
   marginY?: number
   maxWidthPercent?: number
   hasCustomStyleOverride?: boolean
+  hasLyricEdits?: boolean
   transition?: SlideTransition
   elements?: SlideElement[]
 }
 
 export type Slide = BlankSlide | TextSlide | BibleSlide
+
+export type BibleProviderKind = 'offline' | 'online' | 'downloadable'
+
+export type BibleAvailabilityStatus = 'installed' | 'online' | 'downloadable' | 'unavailable'
+
+export type BibleDownloadStatus = 'not-downloaded' | 'downloading' | 'installed' | 'failed'
 
 export interface BibleTranslationMeta {
   id: string
@@ -197,6 +208,56 @@ export interface BibleTranslationMeta {
   edition: string
   source: string
   license: string
+  description?: string
+  attribution?: string
+  providerId?: string
+  availabilityStatus?: BibleAvailabilityStatus
+  onlineAvailable?: boolean
+  offlineAvailable?: boolean
+  downloadStatus?: BibleDownloadStatus
+  downloadSizeBytes?: number | null
+  installedVersion?: string | null
+}
+
+export interface BibleTranslationCatalog {
+  installed: BibleTranslationMeta[]
+  online: BibleTranslationMeta[]
+  downloadable: BibleTranslationMeta[]
+}
+
+export interface BibleDownloadProgress {
+  translationId: string
+  status: 'downloading' | 'verifying' | 'installing' | 'installed' | 'failed' | 'cancelled'
+  downloadedBytes: number
+  totalBytes: number
+  percent: number | null
+  error?: string
+}
+
+export interface BibleInstalledPackageInfo {
+  translationId: string
+  version: string
+  sizeBytes: number
+  sha256: string
+  installedAt: number
+  source: 'bundled' | 'user'
+  removable: boolean
+}
+
+export interface BibleStorageInfo {
+  packagesDir: string
+  totalInstalledBytes: number
+  tempDownloadsBytes: number
+  availableDiskBytes: number | null
+  installedPackages: BibleInstalledPackageInfo[]
+}
+
+export interface BiblePackageActionResult {
+  ok: boolean
+  canceled?: boolean
+  translationId?: string
+  error?: string
+  storage?: BibleStorageInfo
 }
 
 export interface BibleBookSummary {
@@ -271,11 +332,16 @@ export interface ThemeCatalogSnapshot {
   templates?: SlideTemplate[]
 }
 
+export type SongLanguage = 'english' | 'tagalog' | 'uncategorized'
+
+export type SongFolderState = Record<SongLanguage, boolean>
+
 export interface Song {
   id: string
   title: string
   artist: string
   copyright: string
+  language?: SongLanguage
   sections: SongSection[]
   presentationOrder: string[]
   style?: SlideStyle
@@ -538,6 +604,8 @@ export interface UpdatePreferences {
   autoCheck: boolean
   autoDownload: boolean
   autoInstall: boolean
+  lastInstallPath?: string | null
+  lastInstalledVersion?: string | null
 }
 
 export type SettingsTabId =
@@ -582,6 +650,7 @@ export interface WorkspacePreferences {
   bibleWindowDetached?: boolean
   songsWindowBounds?: SavedWindowBounds
   bibleWindowBounds?: SavedWindowBounds
+  songFoldersExpanded?: SongFolderState
 }
 
 export interface AppSettings {
@@ -967,6 +1036,12 @@ export interface UpdateStateSnapshot {
   status: UpdateStatus
   runtimeTarget: UpdateRuntimeTarget
   currentVersion: string
+  updateChannel: string
+  installPath: string | null
+  previousInstallPath: string | null
+  installPathChanged: boolean
+  installPathVerified: boolean
+  duplicateInstallPaths: string[]
   availableUpdate: UpdateInfoSummary | null
   progress: UpdateDownloadProgress | null
   lastCheckedAt: number | null
@@ -1020,4 +1095,113 @@ export interface DevCompatibilitySnapshot {
   blockingChecks: string[]
   requiredFixes: string[]
   lastRepairMessage: string | null
+}
+
+export type TransferCategory = 'songs' | 'media' | 'presentations' | 'backup'
+export type TransferTab = 'import' | 'export'
+export type SongDuplicateResolution = 'skip' | 'copy' | 'replace'
+export type BackupRestoreMode = 'merge' | 'replace'
+
+export interface SongArchiveSongItem {
+  id: string
+  title: string
+  artist: string
+  language: SongLanguage
+  sectionCount: number
+  isDuplicate: boolean
+  duplicateReason: 'id' | 'title-artist' | null
+  existingSongId: string | null
+  existingTitle: string | null
+}
+
+export interface SongArchivePreview {
+  canceled: boolean
+  valid: boolean
+  filePath: string | null
+  formatVersion: number | null
+  appVersion: string | null
+  exportedAt: number | null
+  songCount: number
+  englishCount: number
+  tagalogCount: number
+  uncategorizedCount: number
+  duplicateCount: number
+  totalBytes: number
+  songs: SongArchiveSongItem[]
+  warnings: string[]
+  error: string | null
+}
+
+export interface SongExportResult {
+  canceled: boolean
+  success: boolean
+  filePath: string | null
+  songCount: number
+  totalBytes: number
+  error: string | null
+}
+
+export interface SongImportOptions {
+  filePath: string
+  songIds?: string[]
+  resolution: SongDuplicateResolution
+  confirmReplace?: boolean
+}
+
+export interface SongImportResult {
+  canceled: boolean
+  success: boolean
+  importedCount: number
+  copiedCount: number
+  replacedCount: number
+  skippedCount: number
+  failedCount: number
+  errors: string[]
+  error: string | null
+}
+
+export interface BackupExportSummary {
+  songCount: number
+  imageCount: number
+  videoCount: number
+  presentationCount: number
+  totalBytes: number
+}
+
+export interface BackupExportResult {
+  canceled: boolean
+  success: boolean
+  filePath: string | null
+  songCount: number
+  mediaCount: number
+  presentationCount: number
+  totalBytes: number
+  error: string | null
+}
+
+export interface BackupArchivePreview {
+  canceled: boolean
+  valid: boolean
+  filePath: string | null
+  formatVersion: number | null
+  appVersion: string | null
+  exportedAt: number | null
+  songCount: number
+  mediaCount: number
+  presentationCount: number
+  totalBytes: number
+  warnings: string[]
+  error: string | null
+}
+
+export interface BackupRestoreResult {
+  canceled: boolean
+  success: boolean
+  mode: BackupRestoreMode
+  safetyBackupPath: string | null
+  songsRestored: number
+  mediaRestored: number
+  presentationsRestored: number
+  errors: string[]
+  error: string | null
 }
