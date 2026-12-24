@@ -88,9 +88,7 @@ export function ApplicationUpdatesPanel({
             <div className="mt-1 text-[11px] text-zinc-500">
               Install Verification:{' '}
               <span
-                className={
-                  updateState.installPathVerified ? 'text-emerald-400' : 'text-amber-300'
-                }
+                className={updateState.installPathVerified ? 'text-emerald-400' : 'text-amber-300'}
               >
                 {updateState.installPathVerified ? 'Verified' : 'Path Changed'}
               </span>

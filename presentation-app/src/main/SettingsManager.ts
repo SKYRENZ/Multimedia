@@ -120,8 +120,7 @@ function sanitizeUpdatePreferences(raw: unknown): UpdatePreferences {
     autoInstall:
       typeof r.autoInstall === 'boolean' ? r.autoInstall : DEFAULT_UPDATE_PREFERENCES.autoInstall,
     lastInstallPath: typeof r.lastInstallPath === 'string' ? r.lastInstallPath : null,
-    lastInstalledVersion:
-      typeof r.lastInstalledVersion === 'string' ? r.lastInstalledVersion : null
+    lastInstalledVersion: typeof r.lastInstalledVersion === 'string' ? r.lastInstalledVersion : null
   }
 }
 

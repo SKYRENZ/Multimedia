@@ -291,8 +291,7 @@ function reconcileSelectedSlideIds(
     selectedSlideId && validIds.has(selectedSlideId)
       ? selectedSlideId
       : (filtered[filtered.length - 1] ?? slides[0]?.id ?? null)
-  const nextSelectedIds =
-    filtered.length > 0 ? filtered : nextPrimary !== null ? [nextPrimary] : []
+  const nextSelectedIds = filtered.length > 0 ? filtered : nextPrimary !== null ? [nextPrimary] : []
   return { selectedSlideId: nextPrimary, selectedSlideIds: nextSelectedIds }
 }
 
@@ -774,10 +773,7 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
 
     const previousSnapshot = cloneSlidesForHistory(slides)
     set((state) => ({
-      historyPast: [
-        ...state.historyPast.slice(-(MAX_ELEMENT_HISTORY - 1)),
-        previousSnapshot
-      ],
+      historyPast: [...state.historyPast.slice(-(MAX_ELEMENT_HISTORY - 1)), previousSnapshot],
       historyFuture: [],
       slides: nextSlides,
       selectedSlideId: nextSelectedId,

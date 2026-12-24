@@ -30,7 +30,10 @@ const mediaView = read('src/renderer/src/components/MediaLibraryView.tsx')
 const app = read('src/renderer/src/App.tsx')
 
 test('Shared types define .selahsongs and .selahbackup contracts', () => {
-  assert.match(types, /export type TransferCategory = 'songs' \| 'media' \| 'presentations' \| 'backup'/)
+  assert.match(
+    types,
+    /export type TransferCategory = 'songs' \| 'media' \| 'presentations' \| 'backup'/
+  )
   assert.match(types, /export type SongDuplicateResolution = 'skip' \| 'copy' \| 'replace'/)
   assert.match(types, /export type BackupRestoreMode = 'merge' \| 'replace'/)
   assert.match(types, /export interface SongArchivePreview/)
@@ -56,7 +59,10 @@ test('SongTransferManager reuses StreamingZipWriter and validates integrity chec
 
 test('SongTransferManager detects duplicates by ID and normalized title+artist', () => {
   assert.match(songTransfer, /function normalizeTitleArtistKey/)
-  assert.match(songTransfer, /duplicateReason = byId \? 'id' : byTitleArtist \? 'title-artist' : null/)
+  assert.match(
+    songTransfer,
+    /duplicateReason = byId \? 'id' : byTitleArtist \? 'title-artist' : null/
+  )
   assert.match(songTransfer, /Explicit confirmation is required before replacing existing songs/)
 })
 
@@ -68,7 +74,10 @@ test('SongTransferManager defaults missing language to uncategorized', () => {
 test('BackupTransferManager enforces verified safety backup before Replace restore', () => {
   assert.match(backupTransfer, /pre-restore-/)
   assert.match(backupTransfer, /Safety backup failed/)
-  assert.match(backupTransfer, /Explicit confirmation is required before replacing existing libraries/)
+  assert.match(
+    backupTransfer,
+    /Explicit confirmation is required before replacing existing libraries/
+  )
   assert.match(backupTransfer, /extractEntryToFileAndHash/)
 })
 

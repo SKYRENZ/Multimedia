@@ -540,47 +540,63 @@ function OperatorApp(): React.JSX.Element {
     }
   }
 
-  const handleAddSongToPresentation = (song: Song, splitOptions?: LyricsSplitOptions): void => {
-    const generated = generateSlidesFromSong(song, presentationStyle ?? defaultStyle, splitOptions)
-    if (generated.length === 0) return
-    addSlides(generated)
-    setActiveView('presentation')
-  }
+  const handleAddSongToPresentation = useCallback(
+    (song: Song, splitOptions?: LyricsSplitOptions): void => {
+      const generated = generateSlidesFromSong(
+        song,
+        presentationStyle ?? defaultStyle,
+        splitOptions
+      )
+      if (generated.length === 0) return
+      addSlides(generated)
+      setActiveView('presentation')
+    },
+    [presentationStyle, defaultStyle, addSlides]
+  )
 
-  const handleRegenerateSongSlides = (
-    song: Song,
-    splitOptions: LyricsSplitOptions,
-    sectionId?: string
-  ): number => {
-    const generated = generateSlidesFromSong(song, presentationStyle ?? defaultStyle, splitOptions)
-    return regenerateSongSlides({ song, generatedSlides: generated, sectionId })
-  }
+  const handleRegenerateSongSlides = useCallback(
+    (song: Song, splitOptions: LyricsSplitOptions, sectionId?: string): number => {
+      const generated = generateSlidesFromSong(
+        song,
+        presentationStyle ?? defaultStyle,
+        splitOptions
+      )
+      return regenerateSongSlides({ song, generatedSlides: generated, sectionId })
+    },
+    [presentationStyle, defaultStyle, regenerateSongSlides]
+  )
 
-  const handleAddBibleToPresentation = (bibleSlides: BibleSlide[]): void => {
-    if (bibleSlides.length === 0) return
-    addSlides(bibleSlides)
-    setActiveView('presentation')
-  }
+  const handleAddBibleToPresentation = useCallback(
+    (bibleSlides: BibleSlide[]): void => {
+      if (bibleSlides.length === 0) return
+      addSlides(bibleSlides)
+      setActiveView('presentation')
+    },
+    [addSlides]
+  )
 
-  const handleQuickGoLiveBible = async (bibleSlide: BibleSlide): Promise<void> => {
-    if (isLive) {
-      pushLiveSlide(bibleSlide)
-      return
-    }
-    if (selectedDisplayId === null) {
-      setErrorMessage('Select an output monitor before going live.')
-      return
-    }
-    setErrorMessage(null)
-    const result = await window.api.startPresentation({
-      displayId: selectedDisplayId,
-      slide: bibleSlide
-    })
-    applyMainState(result.state)
-    if (!result.ok) {
-      setErrorMessage(result.error)
-    }
-  }
+  const handleQuickGoLiveBible = useCallback(
+    async (bibleSlide: BibleSlide): Promise<void> => {
+      if (isLive) {
+        pushLiveSlide(bibleSlide)
+        return
+      }
+      if (selectedDisplayId === null) {
+        setErrorMessage('Select an output monitor before going live.')
+        return
+      }
+      setErrorMessage(null)
+      const result = await window.api.startPresentation({
+        displayId: selectedDisplayId,
+        slide: bibleSlide
+      })
+      applyMainState(result.state)
+      if (!result.ok) {
+        setErrorMessage(result.error)
+      }
+    },
+    [isLive, pushLiveSlide, selectedDisplayId, applyMainState]
+  )
 
   const handleApplyMediaToSelectedSlide = (asset: MediaAsset): void => {
     if (!selectedSlide) return

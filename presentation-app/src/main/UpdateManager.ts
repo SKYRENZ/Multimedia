@@ -185,9 +185,8 @@ export class UpdateManager {
     const previousInstallPath = savedPrefs?.lastInstallPath ?? null
     const installPathChanged = Boolean(
       currentInstallPath &&
-        previousInstallPath &&
-        normalizePathForCompare(currentInstallPath) !==
-          normalizePathForCompare(previousInstallPath)
+      previousInstallPath &&
+      normalizePathForCompare(currentInstallPath) !== normalizePathForCompare(previousInstallPath)
     )
     const duplicateInstallPaths = detectDuplicateInstallPaths(currentInstallPath)
     const installPathVerified =

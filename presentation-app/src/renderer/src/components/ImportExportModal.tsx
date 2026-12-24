@@ -429,9 +429,7 @@ export function ImportExportModal({
                   setStatusMessage(null)
                 }}
                 className={`cursor-pointer rounded px-3 py-1 text-xs font-medium capitalize transition-colors ${
-                  tab === t
-                    ? 'bg-sky-600 text-white'
-                    : 'text-zinc-400 hover:text-zinc-200'
+                  tab === t ? 'bg-sky-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
                 {t}
@@ -485,7 +483,9 @@ export function ImportExportModal({
             {category === 'songs' && tab === 'export' && (
               <div className="space-y-4">
                 <div>
-                  <h3 className="text-sm font-semibold text-zinc-100">Export Songs (.selahsongs)</h3>
+                  <h3 className="text-sm font-semibold text-zinc-100">
+                    Export Songs (.selahsongs)
+                  </h3>
                   <p className="mt-1 text-zinc-400">
                     Exports lyrics, sections, presentation order, language categories, and song
                     styling without modifying your local library.
@@ -528,7 +528,9 @@ export function ImportExportModal({
                           {song.title || 'Untitled Song'}
                         </span>
                         {song.artist && (
-                          <span className="truncate text-[11px] text-zinc-500">— {song.artist}</span>
+                          <span className="truncate text-[11px] text-zinc-500">
+                            — {song.artist}
+                          </span>
                         )}
                       </label>
                     ))}
@@ -687,8 +689,8 @@ export function ImportExportModal({
                 {mediaPreview && mediaPreview.ok && (
                   <div className="space-y-3 rounded-md border border-zinc-800 bg-zinc-950 p-3">
                     <div className="text-[11px] text-zinc-300">
-                      {mediaPreview.imageCount ?? 0} images · {mediaPreview.videoCount ?? 0}{' '}
-                      videos · {formatBytes(mediaPreview.estimatedBytes ?? 0)}
+                      {mediaPreview.imageCount ?? 0} images · {mediaPreview.videoCount ?? 0} videos
+                      · {formatBytes(mediaPreview.estimatedBytes ?? 0)}
                     </div>
                     <div className="flex gap-4">
                       <label className="flex cursor-pointer items-center gap-1.5">
@@ -897,12 +899,7 @@ export function ImportExportModal({
 
         {/* Footer */}
         <div className="flex items-center justify-end gap-2 border-t border-zinc-800 px-5 py-3">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onClose}
-            className="selah-btn"
-          >
+          <button type="button" disabled={busy} onClick={onClose} className="selah-btn">
             {statusMessage?.type === 'success' ? 'Close' : 'Cancel'}
           </button>
 

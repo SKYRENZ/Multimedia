@@ -89,11 +89,17 @@ test('createSong defaults new songs to uncategorized', () => {
 const songSlides = read('src/renderer/src/utils/songSlides.ts')
 test('generateSlidesFromSong always prepends title slide before lyrics slides', () => {
   assert.match(songSlides, /export const SONG_TITLE_SECTION_ID = '__song_title__'/)
-  assert.match(songSlides, /const slides: TextSlide\[\] = \[buildSongTitleSlide\(song, effectiveStyle\)\]/)
+  assert.match(
+    songSlides,
+    /const slides: TextSlide\[\] = \[buildSongTitleSlide\(song, effectiveStyle\)\]/
+  )
 })
 
 test('buildSongTitleSlide omits artist element when artist is empty (no placeholder)', () => {
-  assert.match(songSlides, /\.\.\.\(artistText \? \{ elements: \[buildSongArtistElement\(artistText, style\)\] \} : \{\}\)/)
+  assert.match(
+    songSlides,
+    /\.\.\.\(artistText \? \{ elements: \[buildSongArtistElement\(artistText, style\)\] \} : \{\}\)/
+  )
   assert.doesNotMatch(songSlides, /Unknown Artist/i)
 })
 
