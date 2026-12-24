@@ -1,8 +1,94 @@
-import { useMemo, useState } from 'react'
-import type { BackgroundFit, BackgroundType, SlideBackground } from '@shared/types'
+import { memo, useMemo, useState } from 'react'
+import type { BackgroundFit, BackgroundType, MediaAsset, SlideBackground } from '@shared/types'
 import { useMediaStore } from '../store/mediaStore'
 import { useSlideStore, type BackgroundPatch } from '../store/slideStore'
 import { ColorControl } from './ColorControl'
+
+interface PickerMediaCardProps {
+  asset: MediaAsset
+  isSelected: boolean
+  onApply: () => void
+  onDelete: () => void
+}
+
+const PickerMediaCard = memo(function PickerMediaCard({
+  asset,
+  isSelected,
+  onApply,
+  onDelete
+}: PickerMediaCardProps): React.JSX.Element {
+  const [thumbFailed, setThumbFailed] = useState(false)
+  const [isHovered, setIsHovered] = useState(false)
+
+  return (
+    <div
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      className={`group relative overflow-hidden rounded-md border bg-zinc-950 ${
+        isSelected ? 'border-sky-500 ring-1 ring-sky-500' : 'border-zinc-800 hover:border-zinc-700'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={onApply}
+        title={`Apply ${asset.displayName}`}
+        className="block w-full cursor-pointer text-left"
+      >
+        <div className="relative aspect-video w-full overflow-hidden bg-zinc-900">
+          {asset.kind === 'video' && isHovered ? (
+            <video
+              src={`stage-media://asset/${asset.id}`}
+              autoPlay
+              loop
+              muted
+              playsInline
+              className="h-full w-full object-cover"
+            />
+          ) : !thumbFailed ? (
+            <img
+              src={`stage-media://thumb/${asset.id}`}
+              alt={asset.displayName}
+              loading="lazy"
+              onError={() => setThumbFailed(true)}
+              className="h-full w-full object-cover"
+            />
+          ) : asset.kind === 'video' ? (
+            <video
+              src={`stage-media://asset/${asset.id}#t=0.5`}
+              muted
+              preload="metadata"
+              playsInline
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center bg-zinc-950 text-zinc-400">
+              <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-sky-300">
+                {asset.format}
+              </span>
+            </div>
+          )}
+
+          {asset.kind === 'video' && (
+            <span className="absolute bottom-1 left-1 rounded bg-zinc-950/80 px-1 py-0.5 text-[8px] font-semibold uppercase tracking-wider text-sky-300">
+              {asset.format}
+            </span>
+          )}
+        </div>
+        <div className="truncate px-1.5 py-1 text-[10px] text-zinc-300">{asset.displayName}</div>
+      </button>
+
+      <button
+        type="button"
+        onClick={onDelete}
+        title={`Delete ${asset.displayName}`}
+        aria-label={`Delete ${asset.displayName}`}
+        className="absolute top-1 right-1 cursor-pointer rounded bg-zinc-950/80 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-300 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-rose-600 hover:text-white"
+      >
+        ×
+      </button>
+    </div>
+  )
+})
 
 interface BackgroundPanelProps {
   background: SlideBackground
@@ -294,53 +380,18 @@ export function BackgroundPanel({
               const isSelected = isMediaMode && background.imageAssetId === asset.id
 
               return (
-                <div
+                <PickerMediaCard
                   key={asset.id}
-                  className={`group relative overflow-hidden rounded-md border bg-zinc-950 ${
-                    isSelected
-                      ? 'border-sky-500 ring-1 ring-sky-500'
-                      : 'border-zinc-800 hover:border-zinc-700'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateBackground({
-                        type: asset.kind === 'video' ? 'video' : 'image',
-                        imageAssetId: asset.id
-                      })
-                    }
-                    title={`Apply ${asset.displayName}`}
-                    className="block w-full cursor-pointer text-left"
-                  >
-                    <div className="relative aspect-video w-full overflow-hidden bg-zinc-900">
-                      <img
-                        src={`stage-media://thumb/${asset.id}`}
-                        alt={asset.displayName}
-                        loading="lazy"
-                        className="h-full w-full object-cover"
-                      />
-                      {asset.kind === 'video' && (
-                        <span className="absolute bottom-1 left-1 rounded bg-zinc-950/80 px-1 py-0.5 text-[8px] font-semibold uppercase tracking-wider text-sky-300">
-                          {asset.format}
-                        </span>
-                      )}
-                    </div>
-                    <div className="truncate px-1.5 py-1 text-[10px] text-zinc-300">
-                      {asset.displayName}
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteAsset(asset.id)}
-                    title={`Delete ${asset.displayName}`}
-                    aria-label={`Delete ${asset.displayName}`}
-                    className="absolute top-1 right-1 cursor-pointer rounded bg-zinc-950/80 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-300 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-rose-600 hover:text-white"
-                  >
-                    ×
-                  </button>
-                </div>
+                  asset={asset}
+                  isSelected={isSelected}
+                  onApply={() =>
+                    onUpdateBackground({
+                      type: asset.kind === 'video' ? 'video' : 'image',
+                      imageAssetId: asset.id
+                    })
+                  }
+                  onDelete={() => handleDeleteAsset(asset.id)}
+                />
               )
             })}
           </div>

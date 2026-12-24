@@ -27,6 +27,8 @@ import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { generateSlidesFromSong } from './utils/songSlides'
 import { TopToolbar, type AppView } from './components/TopToolbar'
 import { SlideSidebar } from './components/SlideSidebar'
+import { SlideSorterView } from './components/SlideSorterView'
+import { CompactListView } from './components/CompactListView'
 import { SlideWorkspace } from './components/SlideWorkspace'
 import { SlidePropertiesPanel } from './components/SlidePropertiesPanel'
 import { PresentationLibraryView } from './components/PresentationLibraryView'
@@ -105,6 +107,8 @@ function OperatorApp(): React.JSX.Element {
   const deleteSlide = useSlideStore((s) => s.deleteSlide)
   const deleteSlides = useSlideStore((s) => s.deleteSlides)
   const reorderSlides = useSlideStore((s) => s.reorderSlides)
+  const reorderSlidesGroup = useSlideStore((s) => s.reorderSlidesGroup)
+  const updateSlideLabel = useSlideStore((s) => s.updateSlideLabel)
   const selectSlide = useSlideStore((s) => s.selectSlide)
   const selectSlideWithMode = useSlideStore((s) => s.selectSlideWithMode)
   const selectAllSlides = useSlideStore((s) => s.selectAllSlides)
@@ -873,7 +877,68 @@ function OperatorApp(): React.JSX.Element {
       />
 
       {activeView === 'presentation' ? (
-        workspacePrefs.presentationMode === 'live' ? (
+        workspacePrefs.slideViewMode === 'sorter' ? (
+          <main className="flex min-h-0 flex-1 overflow-hidden">
+            <SlideSorterView
+              slides={slides}
+              selectedSlideId={selectedSlideId}
+              selectedSlideIds={selectedSlideIds}
+              liveSlideId={isLive ? liveSlideId : null}
+              nextSlideId={
+                isLive && liveIndex >= 0 && liveIndex + 1 < slides.length
+                  ? slides[liveIndex + 1].id
+                  : null
+              }
+              thumbnailSize={workspacePrefs.sorterThumbnailSize ?? 'medium'}
+              onChangeThumbnailSize={(size) =>
+                void updateWorkspacePrefs({ sorterThumbnailSize: size })
+              }
+              onSelectSlide={selectSlide}
+              onSelectSlideWithMode={selectSlideWithMode}
+              onSelectAllSlides={selectAllSlides}
+              onClearSlideSelection={clearSlideSelection}
+              onOpenInEditor={(id) => {
+                selectSlide(id)
+                void updateWorkspacePrefs({ slideViewMode: 'editor' })
+              }}
+              onNewSlide={handleNewSlide}
+              onDuplicateSlide={duplicateSlide}
+              onDuplicateSlides={duplicateSlides}
+              onDeleteSlide={handleDeleteSlide}
+              onDeleteSlides={handleDeleteSlides}
+              onReorderSlides={reorderSlides}
+              onReorderSlidesGroup={reorderSlidesGroup}
+              onUpdateSlideLabel={updateSlideLabel}
+            />
+          </main>
+        ) : workspacePrefs.slideViewMode === 'list' ? (
+          <main className="flex min-h-0 flex-1 overflow-hidden">
+            <CompactListView
+              slides={slides}
+              selectedSlideId={selectedSlideId}
+              selectedSlideIds={selectedSlideIds}
+              liveSlideId={isLive ? liveSlideId : null}
+              nextSlideId={
+                isLive && liveIndex >= 0 && liveIndex + 1 < slides.length
+                  ? slides[liveIndex + 1].id
+                  : null
+              }
+              onSelectSlideWithMode={selectSlideWithMode}
+              onSelectAllSlides={selectAllSlides}
+              onClearSlideSelection={clearSlideSelection}
+              onOpenInEditor={(id) => {
+                selectSlide(id)
+                void updateWorkspacePrefs({ slideViewMode: 'editor' })
+              }}
+              onNewSlide={handleNewSlide}
+              onDuplicateSlide={duplicateSlide}
+              onDuplicateSlides={duplicateSlides}
+              onDeleteSlide={handleDeleteSlide}
+              onDeleteSlides={handleDeleteSlides}
+              onUpdateSlideLabel={updateSlideLabel}
+            />
+          </main>
+        ) : workspacePrefs.presentationMode === 'live' ? (
           <main className="flex min-h-0 flex-1 overflow-hidden">
             <SlideSidebar
               slides={slides}
@@ -1485,6 +1550,9 @@ function OperatorApp(): React.JSX.Element {
         connectionStatus={connectionStatus}
         liveSlideNumber={liveIndex >= 0 ? liveIndex + 1 : null}
         totalSlides={slides.length}
+        showViewSwitcher={activeView === 'presentation'}
+        slideViewMode={workspacePrefs.slideViewMode ?? 'editor'}
+        onChangeSlideViewMode={(mode) => void updateWorkspacePrefs({ slideViewMode: mode })}
       />
     </div>
   )

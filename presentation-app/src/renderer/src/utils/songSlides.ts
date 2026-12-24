@@ -7,6 +7,7 @@ import type {
   TextSlideElement
 } from '@shared/types'
 import { createDefaultSlideStyle } from '../store/themeStore'
+import { formatSongSectionSlideLabel } from './slideLabels'
 
 export const SONG_TITLE_SECTION_ID = '__song_title__'
 export const SONG_ARTIST_ELEMENT_NAME = 'Song Artist'
@@ -56,6 +57,7 @@ export function buildSongTitleSlide(song: Song, style: SlideStyle): TextSlide {
   return {
     id: crypto.randomUUID(),
     type: 'text',
+    label: 'Title',
     background: {
       ...style.background,
       overlay: { ...style.background.overlay }
@@ -76,6 +78,7 @@ export function buildSongTitleSlide(song: Song, style: SlideStyle): TextSlide {
     source: {
       songId: song.id,
       sectionId: SONG_TITLE_SECTION_ID,
+      sectionLabel: 'Title',
       partIndex: 0,
       totalParts: 1,
       isTitleSlide: true
@@ -152,16 +155,19 @@ export function splitSectionLyrics(lyrics: string, options: LyricsSplitOptions):
 
 function buildTextSlideFromStyle(params: {
   text: string
+  label: string
+  sectionLabel: string
   style: SlideStyle
   songId: string
   sectionId: string
   partIndex: number
   totalParts: number
 }): TextSlide {
-  const { text, style, songId, sectionId, partIndex, totalParts } = params
+  const { text, label, sectionLabel, style, songId, sectionId, partIndex, totalParts } = params
   return {
     id: crypto.randomUUID(),
     type: 'text',
+    label,
     background: {
       ...style.background,
       overlay: { ...style.background.overlay }
@@ -182,6 +188,7 @@ function buildTextSlideFromStyle(params: {
     source: {
       songId,
       sectionId,
+      sectionLabel,
       partIndex,
       totalParts
     }
@@ -240,6 +247,8 @@ export function generateSlidesFromSong(
       slides.push(
         buildTextSlideFromStyle({
           text: partText,
+          label: formatSongSectionSlideLabel(section.label, idx, parts.length),
+          sectionLabel: section.label,
           style: effectiveStyle,
           songId: song.id,
           sectionId: section.id,

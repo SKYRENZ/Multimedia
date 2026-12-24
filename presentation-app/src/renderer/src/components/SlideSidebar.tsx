@@ -2,6 +2,8 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Slide, SlideType } from '@shared/types'
 import { SlideRenderer } from './SlideRenderer'
+import { getSlideDisplayLabel } from '../utils/slideLabels'
+import { useSongStore } from '../store/songStore'
 
 type DropPosition = 'before' | 'after'
 
@@ -25,6 +27,7 @@ function isEditableElement(target: EventTarget | null): boolean {
 
 interface SlideThumbnailItemProps {
   slide: Slide
+  label: string
   index: number
   isPreview: boolean
   isMultiSelected: boolean
@@ -43,6 +46,7 @@ interface SlideThumbnailItemProps {
 
 const SlideThumbnailItem = memo(function SlideThumbnailItem({
   slide,
+  label,
   index,
   isPreview,
   isMultiSelected,
@@ -107,13 +111,7 @@ const SlideThumbnailItem = memo(function SlideThumbnailItem({
         <div className="mt-1.5 flex items-center justify-between gap-1 px-0.5">
           <span className="truncate text-xs font-medium text-zinc-200">
             {index + 1}
-            <span className="ml-1.5 text-[11px] font-normal text-zinc-500">
-              {slide.type === 'bible'
-                ? slide.referenceLabel
-                : slide.type === 'text'
-                  ? 'Text'
-                  : 'Blank'}
-            </span>
+            <span className="ml-1.5 text-[11px] font-normal text-zinc-400">{label}</span>
           </span>
 
           <div className="flex items-center gap-1">
@@ -198,6 +196,7 @@ export function SlideSidebar({
   const listContainerRef = useRef<HTMLDivElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const confirmDialogRef = useRef<HTMLDivElement | null>(null)
+  const songs = useSongStore((s) => s.songs)
 
   useEffect(() => {
     if (!pendingDeleteIds || pendingDeleteIds.length <= 1) return
@@ -520,6 +519,7 @@ export function SlideSidebar({
             <SlideThumbnailItem
               key={slide.id}
               slide={slide}
+              label={getSlideDisplayLabel(slide, songs)}
               index={index}
               isPreview={slide.id === selectedSlideId}
               isMultiSelected={multiSelectedCount > 1 && selectedIdSet.has(slide.id)}

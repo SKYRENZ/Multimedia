@@ -94,6 +94,7 @@ export type SlideElement = TextSlideElement | ImageSlideElement | ShapeSlideElem
 export interface BlankSlide {
   id: string
   type: 'blank'
+  label?: string
   background: SlideBackground
   transition?: SlideTransition
   elements?: SlideElement[]
@@ -107,6 +108,7 @@ export interface BlankSlide {
 export interface SongSlideSource {
   songId: string
   sectionId: string
+  sectionLabel?: string
   partIndex?: number
   totalParts?: number
   isTitleSlide?: boolean
@@ -138,6 +140,7 @@ export interface SlideTemplate {
 export interface TextSlide {
   id: string
   type: 'text'
+  label?: string
   background: SlideBackground
   text: string
   textColor: string
@@ -162,6 +165,7 @@ export interface TextSlide {
 export interface BibleSlide {
   id: string
   type: 'bible'
+  label?: string
   background: SlideBackground
   translationId: string
   translationAbbr: string
@@ -638,6 +642,9 @@ export type ModuleWindowAction =
   | { type: 'bible:add-to-presentation'; slides: BibleSlide[] }
   | { type: 'bible:quick-go-live'; slide: BibleSlide }
 
+export type SlideViewMode = 'editor' | 'sorter' | 'list'
+export type SorterThumbnailSize = 'small' | 'medium' | 'large'
+
 export interface WorkspacePreferences {
   presentationMode: 'editor' | 'live'
   leftSidebarCollapsed: boolean
@@ -646,6 +653,8 @@ export interface WorkspacePreferences {
   rightSidebarWidth: number
   lastSettingsTab: SettingsTabId
   editorZoom: 'fit' | number
+  slideViewMode?: SlideViewMode
+  sorterThumbnailSize?: SorterThumbnailSize
   songsWindowDetached?: boolean
   bibleWindowDetached?: boolean
   songsWindowBounds?: SavedWindowBounds

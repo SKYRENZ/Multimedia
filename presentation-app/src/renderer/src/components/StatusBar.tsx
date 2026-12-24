@@ -1,4 +1,4 @@
-import type { DisplayInfo, OutputConnectionStatus, OutputMode } from '@shared/types'
+import type { DisplayInfo, OutputConnectionStatus, OutputMode, SlideViewMode } from '@shared/types'
 import { useDebugStore } from '../store/debugStore'
 
 interface StatusBarProps {
@@ -10,6 +10,9 @@ interface StatusBarProps {
   liveSlideNumber: number | null
   totalSlides: number
   presentationResolution?: string
+  showViewSwitcher?: boolean
+  slideViewMode?: SlideViewMode
+  onChangeSlideViewMode?: (mode: SlideViewMode) => void
 }
 
 function formatOutputMode(mode: OutputMode): string {
@@ -34,7 +37,10 @@ export function StatusBar({
   connectionStatus,
   liveSlideNumber,
   totalSlides,
-  presentationResolution = '1920×1080'
+  presentationResolution = '1920×1080',
+  showViewSwitcher = false,
+  slideViewMode = 'editor',
+  onChangeSlideViewMode
 }: StatusBarProps): React.JSX.Element {
   const debugOpen = useDebugStore((s) => s.isOpen)
   const setDebugOpen = useDebugStore((s) => s.setOpen)
@@ -104,6 +110,39 @@ export function StatusBar({
           Slide: {isLive && liveSlideNumber !== null ? liveSlideNumber : '—'} / {totalSlides}
         </span>
         <span className="text-zinc-700">|</span>
+
+        {showViewSwitcher && onChangeSlideViewMode && (
+          <>
+            <div
+              role="group"
+              aria-label="Slide view mode"
+              className="flex items-center rounded border border-zinc-700 bg-zinc-950 p-0.5"
+            >
+              {(
+                [
+                  ['editor', 'Editor', 'Standard Editor View'],
+                  ['sorter', 'Sorter', 'Slide Sorter Grid View'],
+                  ['list', 'List', 'Compact List View']
+                ] as [SlideViewMode, string, string][]
+              ).map(([mode, label, title]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  title={title}
+                  onClick={() => onChangeSlideViewMode(mode)}
+                  className={`cursor-pointer rounded px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                    slideViewMode === mode
+                      ? 'bg-sky-600 text-white'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className="text-zinc-700">|</span>
+          </>
+        )}
 
         <div className="flex items-center gap-2">
           <span className={`h-2 w-2 rounded-full ${isLive ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
