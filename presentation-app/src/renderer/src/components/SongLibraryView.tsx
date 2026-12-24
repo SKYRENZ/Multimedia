@@ -119,8 +119,7 @@ export function SongLibraryView({
   const clearStorageError = useSongStore((s) => s.clearStorageError)
 
   const [searchQuery, setSearchQuery] = useState('')
-  const [foldersExpanded, setFoldersExpanded] =
-    useState<SongFolderState>(DEFAULT_FOLDERS_EXPANDED)
+  const [foldersExpanded, setFoldersExpanded] = useState<SongFolderState>(DEFAULT_FOLDERS_EXPANDED)
   const [newSectionType, setNewSectionType] = useState<SongSectionType>('verse')
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [pendingDeleteSongId, setPendingDeleteSongId] = useState<string | null>(null)

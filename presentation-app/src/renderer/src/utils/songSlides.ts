@@ -11,7 +11,10 @@ import { createDefaultSlideStyle } from '../store/themeStore'
 export const SONG_TITLE_SECTION_ID = '__song_title__'
 export const SONG_ARTIST_ELEMENT_NAME = 'Song Artist'
 
-export function isSongTitleSlide(slide: { type: string; source?: { isTitleSlide?: boolean; sectionId?: string } }): boolean {
+export function isSongTitleSlide(slide: {
+  type: string
+  source?: { isTitleSlide?: boolean; sectionId?: string }
+}): boolean {
   return (
     slide.type === 'text' &&
     Boolean(slide.source?.isTitleSlide || slide.source?.sectionId === SONG_TITLE_SECTION_ID)

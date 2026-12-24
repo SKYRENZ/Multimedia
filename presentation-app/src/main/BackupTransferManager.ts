@@ -134,7 +134,10 @@ export class BackupTransferManager {
       const prefsBuf = Buffer.from(JSON.stringify(safePreferences, null, 2), 'utf8')
 
       checksums['songs/songs.json'] = await writer.addBuffer('songs/songs.json', songsBuf)
-      checksums['media/catalog.json'] = await writer.addBuffer('media/catalog.json', mediaCatalogBuf)
+      checksums['media/catalog.json'] = await writer.addBuffer(
+        'media/catalog.json',
+        mediaCatalogBuf
+      )
       checksums['presentations/decks.json'] = await writer.addBuffer(
         'presentations/decks.json',
         presentationsBuf
