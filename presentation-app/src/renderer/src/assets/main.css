@@ -23,6 +23,12 @@ body,
 
 /* GPU-accelerated slide transitions (keyframe-driven so incoming layers start
    at their initial frame on mount with zero 1-frame text pop/flash). */
+.selah-transition-layer {
+  transform-origin: center center;
+  backface-visibility: hidden;
+  contain: layout style paint;
+}
+
 @keyframes selah-in-fade {
   from {
     opacity: 0;

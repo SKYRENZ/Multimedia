@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { BibleVerse, OutputMode, Slide, Song, SongSection } from '@shared/types'
 import { useSongStore } from '../store/songStore'
 import { useBibleStore } from '../store/bibleStore'
@@ -7,6 +7,7 @@ import { createDefaultBackground } from '../store/slideStore'
 import { generateBibleSlides } from '../utils/bibleSlides'
 import {
   DEFAULT_SLIDE_TRANSITION,
+  computeSlideScale,
   getIncomingAnimationStyle,
   getOutgoingAnimationStyle,
   hasSameSlideBackground
@@ -155,14 +156,40 @@ export function LiveOperatorView({
   const isResizingRef = useRef(false)
 
   // Dynamic Phase 8 transition mirror on the Live Output monitor
-  // Pure state-based transition tracking with keyed CSS keyframes so incoming text
-  // starts at opacity 0 on its very first frame with zero 1-frame pop/flash.
+  // Pure state-based transition tracking with keyed CSS keyframes and pre-measured
+  // scale so incoming/outgoing layers render at exact scale on frame 1 with zero remount.
+  const liveMonitorRef = useRef<HTMLDivElement | null>(null)
+  const [liveMonitorScale, setLiveMonitorScale] = useState<number | null>(null)
   const [animState, setAnimState] = useState<{
     key: number
+    incomingKey: number
     trackedSlide: Slide | null
     outgoingSlide: Slide | null
-  }>({ key: 0, trackedSlide: liveSlide, outgoingSlide: null })
+    sameBackground: boolean
+  }>({
+    key: 0,
+    incomingKey: 0,
+    trackedSlide: liveSlide,
+    outgoingSlide: null,
+    sameBackground: false
+  })
   const transitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useLayoutEffect(() => {
+    const el = liveMonitorRef.current
+    if (!el) return
+    const updateScale = (): void => {
+      const nextScale = computeSlideScale(el.clientWidth, el.clientHeight)
+      setLiveMonitorScale((prev) => {
+        if (prev === null || nextScale === null) return nextScale
+        return Math.abs(prev - nextScale) < 0.0001 ? prev : nextScale
+      })
+    }
+    updateScale()
+    const observer = new ResizeObserver(updateScale)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [maximizedPanel, focusMode, splitPercent])
 
   const liveTransition = liveSlide?.transition ?? DEFAULT_SLIDE_TRANSITION
   const reducedMotion =
@@ -182,8 +209,10 @@ export function LiveOperatorView({
 
     setAnimState({
       key: shouldAnimate ? animState.key + 1 : animState.key,
+      incomingKey: animState.incomingKey + 1,
       trackedSlide: next,
-      outgoingSlide: shouldAnimate ? prev : null
+      outgoingSlide: shouldAnimate ? prev : null,
+      sameBackground: hasSameSlideBackground(prev, next)
     })
   }
 
@@ -329,12 +358,11 @@ export function LiveOperatorView({
   const effectiveOutgoingSlide = animState.outgoingSlide
   const isAnimating = effectiveOutgoingSlide !== null
   const activeAnimKey = animState.key
+  const activeIncomingKey = animState.incomingKey
   const incomingAnimStyle = isAnimating ? getIncomingAnimationStyle(liveTransition) : undefined
   const outgoingAnimStyle = isAnimating ? getOutgoingAnimationStyle(liveTransition) : undefined
-  const sameBackground =
-    isAnimating &&
-    effectiveOutgoingSlide !== null &&
-    hasSameSlideBackground(effectiveOutgoingSlide, liveSlide)
+  const sameBackground = animState.sameBackground
+  const monitorScale = liveMonitorScale ?? undefined
 
   const statusBadgeClass = !isLive
     ? 'bg-zinc-800 text-zinc-400'
@@ -577,7 +605,10 @@ export function LiveOperatorView({
               </div>
 
               <div className="flex min-h-0 flex-1 items-center justify-center rounded border border-zinc-800 bg-black p-1">
-                <div className="relative aspect-video max-h-full w-full overflow-hidden rounded-sm bg-black">
+                <div
+                  ref={liveMonitorRef}
+                  className="relative aspect-video max-h-full w-full overflow-hidden rounded-sm bg-black"
+                >
                   {outputMode === 'black' && isLive ? (
                     <div className="flex h-full w-full items-center justify-center bg-black text-xs font-semibold uppercase tracking-widest text-zinc-500">
                       Black Screen
@@ -586,34 +617,48 @@ export function LiveOperatorView({
                     <div className="flex h-full w-full items-center justify-center bg-black text-xs font-semibold uppercase tracking-widest text-amber-400/80">
                       Clear Output
                     </div>
-                  ) : isAnimating && effectiveOutgoingSlide && !sameBackground ? (
+                  ) : !sameBackground ? (
                     <>
-                      <div
-                        key={`live-out-${activeAnimKey}`}
-                        className="selah-transition-layer"
-                        style={{
-                          position: 'absolute',
-                          inset: 0,
-                          zIndex: 1,
-                          ...outgoingAnimStyle
-                        }}
-                      >
-                        <SlideRenderer slide={effectiveOutgoingSlide} mode="preview" />
-                      </div>
-                      <div
-                        key={`live-in-${activeAnimKey}`}
-                        className="selah-transition-layer"
-                        style={{
-                          position: 'absolute',
-                          inset: 0,
-                          zIndex: 2,
-                          ...incomingAnimStyle
-                        }}
-                      >
-                        <SlideRenderer slide={liveSlide} mode="preview" />
-                      </div>
+                      {isAnimating && effectiveOutgoingSlide && (
+                        <div
+                          key={`live-out-${activeAnimKey}`}
+                          className="selah-transition-layer"
+                          style={{
+                            position: 'absolute',
+                            inset: 0,
+                            zIndex: 1,
+                            ...outgoingAnimStyle
+                          }}
+                        >
+                          <SlideRenderer
+                            slide={effectiveOutgoingSlide}
+                            mode="preview"
+                            paused
+                            scale={monitorScale}
+                          />
+                        </div>
+                      )}
+                      {liveSlide && (
+                        <div
+                          key={`live-in-${activeIncomingKey}`}
+                          className={isAnimating ? 'selah-transition-layer' : undefined}
+                          style={{
+                            position: 'absolute',
+                            inset: 0,
+                            zIndex: 2,
+                            ...incomingAnimStyle
+                          }}
+                        >
+                          <SlideRenderer
+                            slide={liveSlide}
+                            mode="preview"
+                            paused={outputMode === 'frozen'}
+                            scale={monitorScale}
+                          />
+                        </div>
+                      )}
                     </>
-                  ) : isAnimating && effectiveOutgoingSlide && sameBackground ? (
+                  ) : (
                     <>
                       <div style={{ position: 'absolute', inset: 0, zIndex: 0 }}>
                         <SlideRenderer
@@ -621,39 +666,49 @@ export function LiveOperatorView({
                           slide={liveSlide}
                           mode="preview"
                           layers="background"
+                          paused={outputMode === 'frozen'}
+                          scale={monitorScale}
                         />
                       </div>
-                      <div
-                        key={`live-out-fg-${activeAnimKey}`}
-                        className="selah-transition-layer"
-                        style={{
-                          position: 'absolute',
-                          inset: 0,
-                          zIndex: 1,
-                          ...outgoingAnimStyle
-                        }}
-                      >
-                        <SlideRenderer
-                          slide={effectiveOutgoingSlide}
-                          mode="preview"
-                          layers="foreground"
-                        />
-                      </div>
-                      <div
-                        key={`live-in-fg-${activeAnimKey}`}
-                        className="selah-transition-layer"
-                        style={{
-                          position: 'absolute',
-                          inset: 0,
-                          zIndex: 2,
-                          ...incomingAnimStyle
-                        }}
-                      >
-                        <SlideRenderer slide={liveSlide} mode="preview" layers="foreground" />
-                      </div>
+                      {isAnimating && effectiveOutgoingSlide && (
+                        <div
+                          key={`live-out-fg-${activeAnimKey}`}
+                          className="selah-transition-layer"
+                          style={{
+                            position: 'absolute',
+                            inset: 0,
+                            zIndex: 1,
+                            ...outgoingAnimStyle
+                          }}
+                        >
+                          <SlideRenderer
+                            slide={effectiveOutgoingSlide}
+                            mode="preview"
+                            layers="foreground"
+                            scale={monitorScale}
+                          />
+                        </div>
+                      )}
+                      {liveSlide && (
+                        <div
+                          key={`live-in-fg-${activeIncomingKey}`}
+                          className={isAnimating ? 'selah-transition-layer' : undefined}
+                          style={{
+                            position: 'absolute',
+                            inset: 0,
+                            zIndex: 2,
+                            ...incomingAnimStyle
+                          }}
+                        >
+                          <SlideRenderer
+                            slide={liveSlide}
+                            mode="preview"
+                            layers="foreground"
+                            scale={monitorScale}
+                          />
+                        </div>
+                      )}
                     </>
-                  ) : (
-                    <SlideRenderer slide={liveSlide} mode="preview" />
                   )}
                 </div>
               </div>

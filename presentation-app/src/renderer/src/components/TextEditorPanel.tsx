@@ -53,17 +53,48 @@ export function TextEditorPanel({
     <div className="space-y-3.5">
       {/* Text Content */}
       <div className="space-y-1.5">
-        <label htmlFor="slide-text-input" className="block text-[11px] font-medium text-zinc-400">
-          Slide Text
-        </label>
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="slide-text-input" className="block text-[11px] font-medium text-zinc-400">
+            Slide Text / Lyrics
+          </label>
+          {slide.source && slide.hasLyricEdits && (
+            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+              Slide Edited
+            </span>
+          )}
+        </div>
         <textarea
           id="slide-text-input"
           rows={4}
           value={slide.text}
-          placeholder="Enter slide text..."
-          onChange={(e) => onUpdate({ text: e.target.value })}
+          placeholder="Enter slide text... (Shift+Enter for manual line break)"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && e.shiftKey) {
+              e.stopPropagation()
+              e.preventDefault()
+              const target = e.currentTarget
+              const start = target.selectionStart ?? slide.text.length
+              const end = target.selectionEnd ?? slide.text.length
+              const nextText = `${slide.text.slice(0, start)}\n${slide.text.slice(end)}`
+              onUpdate({ text: nextText, ...(slide.source ? { hasLyricEdits: true } : {}) })
+              requestAnimationFrame(() => {
+                target.selectionStart = target.selectionEnd = start + 1
+              })
+              return
+            }
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === ' ') {
+              e.stopPropagation()
+            }
+          }}
+          onChange={(e) =>
+            onUpdate({ text: e.target.value, ...(slide.source ? { hasLyricEdits: true } : {}) })
+          }
           className="w-full resize-y rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-2 text-xs leading-relaxed text-zinc-100 placeholder:text-zinc-600 focus:border-sky-500 focus:outline-none"
         />
+        <p className="text-[10px] text-zinc-500">
+          Press <kbd className="rounded bg-zinc-800 px-1 py-0.5 text-zinc-300">Shift+Enter</kbd> for
+          a line break, or blank line for a new paragraph.
+        </p>
         {effectiveOverflow && (
           <div
             role="alert"
@@ -250,6 +281,58 @@ export function TextEditorPanel({
         value={slide.textColor}
         onChange={(hex) => onUpdate({ textColor: hex })}
       />
+
+      {/* Spacing Controls */}
+      <div className="space-y-2.5 rounded-md border border-zinc-800 bg-zinc-950/60 p-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-medium text-zinc-400">Lyrics Spacing</span>
+          <button
+            type="button"
+            onClick={() => onUpdate({ lineHeight: 1.25, paragraphSpacing: 0 })}
+            className="cursor-pointer text-[10px] text-sky-400 hover:text-sky-300"
+          >
+            Reset
+          </button>
+        </div>
+
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px]">
+            <label htmlFor="line-spacing-slider" className="text-zinc-400">
+              Line Spacing
+            </label>
+            <span className="font-mono text-zinc-200">{(slide.lineHeight ?? 1.25).toFixed(2)}</span>
+          </div>
+          <input
+            id="line-spacing-slider"
+            type="range"
+            min={0.8}
+            max={2.5}
+            step={0.05}
+            value={slide.lineHeight ?? 1.25}
+            onChange={(e) => onUpdate({ lineHeight: Number(e.target.value) })}
+            className="w-full accent-sky-500"
+          />
+        </div>
+
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px]">
+            <label htmlFor="paragraph-spacing-slider" className="text-zinc-400">
+              Paragraph Spacing
+            </label>
+            <span className="font-mono text-zinc-200">{slide.paragraphSpacing ?? 0}px</span>
+          </div>
+          <input
+            id="paragraph-spacing-slider"
+            type="range"
+            min={0}
+            max={120}
+            step={4}
+            value={slide.paragraphSpacing ?? 0}
+            onChange={(e) => onUpdate({ paragraphSpacing: Number(e.target.value) })}
+            className="w-full accent-sky-500"
+          />
+        </div>
+      </div>
     </div>
   )
 }

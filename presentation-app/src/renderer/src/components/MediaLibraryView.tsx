@@ -132,13 +132,15 @@ interface MediaLibraryViewProps {
   liveSlide: Slide | null
   onApplyToSelectedSlide: (asset: MediaAsset) => void
   onRemoveBackgroundFromSelectedSlide: () => void
+  onOpenTransferManager?: () => void
 }
 
 export function MediaLibraryView({
   hasSelectedSlide,
   liveSlide,
   onApplyToSelectedSlide,
-  onRemoveBackgroundFromSelectedSlide
+  onRemoveBackgroundFromSelectedSlide,
+  onOpenTransferManager
 }: MediaLibraryViewProps): React.JSX.Element {
   const assets = useMediaStore((s) => s.assets)
   const collections = useMediaStore((s) => s.collections)
@@ -514,6 +516,15 @@ export function MediaLibraryView({
                 Import
               </button>
             </div>
+            {onOpenTransferManager && (
+              <button
+                type="button"
+                onClick={onOpenTransferManager}
+                className="w-full cursor-pointer rounded border border-zinc-700/80 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100"
+              >
+                Import &amp; Export Manager
+              </button>
+            )}
           </div>
         </div>
       </aside>

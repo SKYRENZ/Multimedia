@@ -6,6 +6,7 @@ import type {
   SettingsTabId,
   ShortcutAction,
   ShortcutMap,
+  SongFolderState,
   UpdatePreferences,
   WorkspacePreferences
 } from '../shared/types'
@@ -29,6 +30,12 @@ export const DEFAULT_UPDATE_PREFERENCES: UpdatePreferences = {
   autoInstall: false
 }
 
+export const DEFAULT_SONG_FOLDERS_EXPANDED: SongFolderState = {
+  english: true,
+  tagalog: true,
+  uncategorized: true
+}
+
 export const DEFAULT_WORKSPACE_PREFERENCES: WorkspacePreferences = {
   presentationMode: 'editor',
   leftSidebarCollapsed: false,
@@ -36,7 +43,8 @@ export const DEFAULT_WORKSPACE_PREFERENCES: WorkspacePreferences = {
   leftSidebarWidth: 240,
   rightSidebarWidth: 300,
   lastSettingsTab: 'general',
-  editorZoom: 'fit'
+  editorZoom: 'fit',
+  songFoldersExpanded: { ...DEFAULT_SONG_FOLDERS_EXPANDED }
 }
 
 const VALID_SETTINGS_TABS = new Set<SettingsTabId>([
@@ -57,6 +65,18 @@ function createDefaultSettings(): AppSettings {
     clearBackgroundColor: '#000000',
     updates: { ...DEFAULT_UPDATE_PREFERENCES },
     workspace: { ...DEFAULT_WORKSPACE_PREFERENCES }
+  }
+}
+
+function sanitizeSongFoldersExpanded(raw: unknown): SongFolderState {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_SONG_FOLDERS_EXPANDED }
+  }
+  const r = raw as Record<string, unknown>
+  return {
+    english: typeof r.english === 'boolean' ? r.english : true,
+    tagalog: typeof r.tagalog === 'boolean' ? r.tagalog : true,
+    uncategorized: typeof r.uncategorized === 'boolean' ? r.uncategorized : true
   }
 }
 
@@ -82,7 +102,8 @@ function sanitizeWorkspacePreferences(raw: unknown): WorkspacePreferences {
       r.editorZoom === 'fit' ||
       (typeof r.editorZoom === 'number' && r.editorZoom >= 0.25 && r.editorZoom <= 1.5)
         ? r.editorZoom
-        : 'fit'
+        : 'fit',
+    songFoldersExpanded: sanitizeSongFoldersExpanded(r.songFoldersExpanded)
   }
 }
 
@@ -97,7 +118,10 @@ function sanitizeUpdatePreferences(raw: unknown): UpdatePreferences {
         ? r.autoDownload
         : DEFAULT_UPDATE_PREFERENCES.autoDownload,
     autoInstall:
-      typeof r.autoInstall === 'boolean' ? r.autoInstall : DEFAULT_UPDATE_PREFERENCES.autoInstall
+      typeof r.autoInstall === 'boolean' ? r.autoInstall : DEFAULT_UPDATE_PREFERENCES.autoInstall,
+    lastInstallPath: typeof r.lastInstallPath === 'string' ? r.lastInstallPath : null,
+    lastInstalledVersion:
+      typeof r.lastInstalledVersion === 'string' ? r.lastInstalledVersion : null
   }
 }
 

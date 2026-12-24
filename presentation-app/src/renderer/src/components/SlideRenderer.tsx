@@ -14,6 +14,12 @@ interface SlideRendererProps {
   paused?: boolean
   editingElementId?: string | null
   className?: string
+  /**
+   * Optional pre-measured logical-to-output scale supplied by a parent container
+   * (e.g. PresentationOutput). Ensures newly mounted transition layers render at
+   * the exact output scale on their very first frame with zero unscaled flash.
+   */
+  scale?: number
   onScaleChange?: (scale: number) => void
   onOverflowChange?: (isOverflowing: boolean) => void
   onImageErrorChange?: (hasError: boolean) => void
@@ -76,18 +82,28 @@ export function SlideRenderer({
   paused = false,
   editingElementId = null,
   className = '',
+  scale: externalScale,
   onScaleChange,
   onOverflowChange,
   onImageErrorChange
 }: SlideRendererProps): React.JSX.Element {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const safeAreaRef = useRef<HTMLDivElement | null>(null)
+  const bgImageRef = useRef<HTMLImageElement | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
-  const [scale, setScale] = useState(1)
+  const [measuredScale, setMeasuredScale] = useState<number | null>(null)
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null)
   const [erroredSrc, setErroredSrc] = useState<string | null>(null)
 
-  useEffect(() => {
+  const hasValidExternalScale =
+    typeof externalScale === 'number' && Number.isFinite(externalScale) && externalScale > 0
+
+  useLayoutEffect(() => {
+    if (hasValidExternalScale) {
+      onScaleChange?.(externalScale)
+      return
+    }
+
     const el = containerRef.current
     if (!el) return
 
@@ -98,7 +114,9 @@ export function SlideRenderer({
         clientWidth / LOGICAL_SLIDE_WIDTH,
         clientHeight / LOGICAL_SLIDE_HEIGHT
       )
-      setScale(nextScale)
+      setMeasuredScale((prev) =>
+        prev !== null && Math.abs(prev - nextScale) < 0.0001 ? prev : nextScale
+      )
       onScaleChange?.(nextScale)
     }
 
@@ -106,7 +124,9 @@ export function SlideRenderer({
     const observer = new ResizeObserver(updateScale)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [onScaleChange])
+  }, [hasValidExternalScale, externalScale, onScaleChange])
+
+  const effectiveScale = hasValidExternalScale ? externalScale : measuredScale
 
   useLayoutEffect(() => {
     if (!onOverflowChange) return
@@ -138,6 +158,15 @@ export function SlideRenderer({
       ? `stage-media://asset/${mediaAssetId}`
       : null
   const activeMediaSrc = imageSrc ?? videoSrc
+
+  useLayoutEffect(() => {
+    if (!imageSrc) return
+    const img = bgImageRef.current
+    if (img && img.complete && img.naturalWidth > 0) {
+      setLoadedSrc(imageSrc)
+      setErroredSrc((prev) => (prev === imageSrc ? null : prev))
+    }
+  }, [imageSrc])
 
   useEffect(() => {
     if (!onImageErrorChange) return
@@ -188,18 +217,22 @@ export function SlideRenderer({
           top: '50%',
           width: `${LOGICAL_SLIDE_WIDTH}px`,
           height: `${LOGICAL_SLIDE_HEIGHT}px`,
-          transform: `translate(-50%, -50%) scale(${scale})`,
+          transform: `translate(-50%, -50%) scale(${effectiveScale ?? 1})`,
           transformOrigin: 'center center',
+          visibility: effectiveScale === null ? 'hidden' : 'visible',
           backgroundColor: renderBackground ? background.color : 'transparent'
         }}
+        data-slide-scale={effectiveScale !== null ? effectiveScale.toFixed(6) : 'unmeasured'}
       >
         {/* Layer 2A: Background Image */}
         {renderBackground && imageSrc && !isMediaErrored && (
           <img
+            ref={bgImageRef}
             key={imageSrc}
             src={imageSrc}
             alt=""
             draggable={false}
+            decoding={mode === 'output' ? 'sync' : 'async'}
             onLoad={() => {
               setLoadedSrc(imageSrc)
               if (erroredSrc === imageSrc) setErroredSrc(null)
@@ -321,7 +354,19 @@ export function SlideRenderer({
                 overflowWrap: 'break-word'
               }}
             >
-              {slide.text}
+              {(slide.paragraphSpacing ?? 0) > 0
+                ? slide.text.split(/\n{2,}/).map((para, idx, arr) => (
+                    <div
+                      key={idx}
+                      style={{
+                        marginBottom:
+                          idx < arr.length - 1 ? `${slide.paragraphSpacing}px` : undefined
+                      }}
+                    >
+                      {para}
+                    </div>
+                  ))
+                : slide.text}
             </div>
           </div>
         ) : renderForeground && slide.type === 'bible' ? (

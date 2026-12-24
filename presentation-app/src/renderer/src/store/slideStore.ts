@@ -17,6 +17,12 @@ import type {
   TextSlide,
   TextSlideElement
 } from '@shared/types'
+import {
+  SONG_ARTIST_ELEMENT_NAME,
+  buildSongArtistElement,
+  buildSongTitleSlide,
+  isSongTitleSlide
+} from '../utils/songSlides'
 
 export const DEFAULT_SLIDE_TRANSITION: SlideTransition = {
   effect: 'fade',
@@ -71,7 +77,11 @@ export const MIN_ELEMENT_SIZE = 24
 export type CanvasZoomMode = 'fit' | number
 
 function cloneSlidesForHistory(slides: Slide[]): Slide[] {
-  return structuredClone(slides)
+  try {
+    return structuredClone(slides)
+  } catch {
+    return JSON.parse(JSON.stringify(slides)) as Slide[]
+  }
 }
 
 function normalizeElementZIndices(elements: SlideElement[]): SlideElement[] {
@@ -135,6 +145,8 @@ function applyStyleToSlide(slide: Slide, style: SlideStyle, isOverride = false):
 interface SlideStoreState {
   slides: Slide[]
   selectedSlideId: string | null
+  selectedSlideIds: string[]
+  selectionAnchorSlideId: string | null
   liveSlideId: string | null
   presentationStatus: PresentationStatus
   presentationStyle: SlideStyle | null
@@ -169,9 +181,14 @@ interface SlideStoreState {
   updateSlideBackground: (id: string, patch: BackgroundPatch) => void
   updateSlideTransition: (id: string, patch: Partial<SlideTransition>) => void
   duplicateSlide: (id: string) => Slide | null
+  duplicateSlides: (ids: string[]) => Slide[]
   deleteSlide: (id: string) => DeleteSlideResult
+  deleteSlides: (ids: string[]) => DeleteSlideResult
   reorderSlides: (fromIndex: number, toIndex: number) => void
   selectSlide: (id: string) => void
+  selectSlideWithMode: (id: string, mode: 'single' | 'toggle' | 'range') => void
+  selectAllSlides: () => void
+  clearSlideSelection: () => void
   setLiveSlide: (id: string | null) => Slide | null
   setPresentationStatus: (status: PresentationStatus, liveSlideId?: string | null) => void
   nextSlide: () => Slide | null
@@ -241,9 +258,49 @@ function getNearestSlideId(remaining: Slide[], deletedIndex: number): string | n
   return remaining[nearestIndex].id
 }
 
+function cloneSlideWithNewIds(original: Slide): Slide {
+  let cloned: Slide
+  try {
+    cloned = structuredClone(original)
+  } catch {
+    cloned = JSON.parse(JSON.stringify(original)) as Slide
+  }
+  const copy: Slide = {
+    ...cloned,
+    id: crypto.randomUUID(),
+    ...(cloned.elements
+      ? {
+          elements: cloned.elements.map((el) => ({
+            ...el,
+            id: crypto.randomUUID()
+          }))
+        }
+      : {})
+  }
+  return copy
+}
+
+function reconcileSelectedSlideIds(
+  slides: Slide[],
+  selectedSlideIds: string[],
+  selectedSlideId: string | null
+): { selectedSlideId: string | null; selectedSlideIds: string[] } {
+  const validIds = new Set(slides.map((s) => s.id))
+  const filtered = selectedSlideIds.filter((id) => validIds.has(id))
+  const nextPrimary =
+    selectedSlideId && validIds.has(selectedSlideId)
+      ? selectedSlideId
+      : (filtered[filtered.length - 1] ?? slides[0]?.id ?? null)
+  const nextSelectedIds =
+    filtered.length > 0 ? filtered : nextPrimary !== null ? [nextPrimary] : []
+  return { selectedSlideId: nextPrimary, selectedSlideIds: nextSelectedIds }
+}
+
 export const useSlideStore = create<SlideStoreState>((set, get) => ({
   slides: [],
   selectedSlideId: null,
+  selectedSlideIds: [],
+  selectionAnchorSlideId: null,
   liveSlideId: null,
   presentationStatus: 'offline',
   presentationStyle: null,
@@ -280,9 +337,12 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
   },
 
   replaceSlides: (newSlides: Slide[], presentationStyle?: SlideStyle | null) => {
+    const firstId = newSlides[0]?.id ?? null
     set((state) => ({
       slides: newSlides,
-      selectedSlideId: newSlides[0]?.id ?? null,
+      selectedSlideId: firstId,
+      selectedSlideIds: firstId ? [firstId] : [],
+      selectionAnchorSlideId: firstId,
       selectedElementIds: [],
       editingElementId: null,
       historyPast: [],
@@ -297,18 +357,117 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
     const effectiveStyle = song.style ?? get().presentationStyle ?? fallbackStyle
     let updatedCount = 0
 
-    set((state) => ({
-      slides: state.slides.map((slide) => {
+    set((state) => {
+      const hasSongSlides = state.slides.some(
+        (slide) => slide.type === 'text' && slide.source?.songId === song.id
+      )
+      if (!hasSongSlides) return state
+
+      const hasTitleSlide = state.slides.some(
+        (slide) =>
+          slide.type === 'text' && slide.source?.songId === song.id && isSongTitleSlide(slide)
+      )
+      let insertedMissingTitle = false
+      const nextSlides: Slide[] = []
+
+      for (const slide of state.slides) {
         if (slide.type !== 'text' || slide.source?.songId !== song.id) {
-          return slide
+          nextSlides.push(slide)
+          continue
         }
+
+        // Safely add missing title slide before the first slide of older presentations
+        if (!hasTitleSlide && !insertedMissingTitle && effectiveStyle) {
+          nextSlides.push(buildSongTitleSlide(song, effectiveStyle))
+          insertedMissingTitle = true
+          updatedCount += 1
+        }
+
+        if (isSongTitleSlide(slide)) {
+          // Preserve manual edits / custom overrides on title slides
+          if (slide.hasCustomStyleOverride || slide.hasLyricEdits) {
+            nextSlides.push(slide)
+            continue
+          }
+
+          const titleText = song.title.trim() || 'Untitled Song'
+          const artistText = song.artist.trim()
+          const otherElements = (slide.elements ?? []).filter(
+            (el) => !(el.type === 'text' && el.name === SONG_ARTIST_ELEMENT_NAME)
+          )
+          const existingArtistEl = (slide.elements ?? []).find(
+            (el): el is TextSlideElement =>
+              el.type === 'text' && el.name === SONG_ARTIST_ELEMENT_NAME
+          )
+
+          let nextTitleSlide: TextSlide = { ...slide, text: titleText }
+          if (effectiveStyle) {
+            const styled = applyStyleToSlide(nextTitleSlide, effectiveStyle, false)
+            if (styled.type === 'text') {
+              nextTitleSlide = {
+                ...styled,
+                fontSize: Math.max(84, Math.min(132, Math.round(effectiveStyle.fontSize * 1.35))),
+                fontWeight: 'bold',
+                horizontalAlign: 'center',
+                verticalAlign: 'center',
+                lineHeight: 1.15,
+                marginY: artistText ? Math.max(effectiveStyle.marginY, 120) : effectiveStyle.marginY
+              }
+            }
+          }
+
+          if (artistText) {
+            const artistStyle = effectiveStyle ?? {
+              fontFamily: nextTitleSlide.fontFamily,
+              fontSize: Math.round(nextTitleSlide.fontSize / 1.35),
+              fontWeight: 'normal' as const,
+              textColor: nextTitleSlide.textColor,
+              horizontalAlign: 'center' as const,
+              verticalAlign: 'center' as const,
+              lineHeight: 1.2,
+              textShadow: Boolean(nextTitleSlide.textShadow),
+              marginX: nextTitleSlide.marginX ?? 96,
+              marginY: nextTitleSlide.marginY ?? 80,
+              maxWidthPercent: nextTitleSlide.maxWidthPercent ?? 100,
+              background: nextTitleSlide.background
+            }
+            const nextArtistEl: TextSlideElement = existingArtistEl
+              ? {
+                  ...existingArtistEl,
+                  text: artistText,
+                  fontFamily: artistStyle.fontFamily,
+                  fontSize: Math.max(32, Math.min(54, Math.round(artistStyle.fontSize * 0.62))),
+                  textColor: artistStyle.textColor,
+                  textShadow: artistStyle.textShadow
+                }
+              : buildSongArtistElement(artistText, artistStyle)
+            nextTitleSlide = {
+              ...nextTitleSlide,
+              elements: [...otherElements, nextArtistEl]
+            }
+          } else {
+            nextTitleSlide = {
+              ...nextTitleSlide,
+              elements: otherElements.length > 0 ? otherElements : undefined
+            }
+          }
+
+          if (JSON.stringify(nextTitleSlide) !== JSON.stringify(slide)) {
+            updatedCount += 1
+          }
+          nextSlides.push(nextTitleSlide)
+          continue
+        }
+
         const section = sectionMap.get(slide.source.sectionId)
         if (!section) {
-          return slide
+          nextSlides.push(slide)
+          continue
         }
         // Preserve custom Phase 9 elements and only overwrite text directly for unsplit slides
         const shouldUpdateText = !slide.source.totalParts || slide.source.totalParts <= 1
-        let nextSlide: TextSlide = shouldUpdateText ? { ...slide, text: section.lyrics } : slide
+        let nextSlide: TextSlide =
+          shouldUpdateText && !slide.hasLyricEdits ? { ...slide, text: section.lyrics } : slide
         if (effectiveStyle && !slide.hasCustomStyleOverride) {
           const styled = applyStyleToSlide(nextSlide, effectiveStyle, false)
           if (styled.type === 'text') {
@@ -318,9 +477,11 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
         if (JSON.stringify(nextSlide) !== JSON.stringify(slide)) {
           updatedCount += 1
         }
-        return nextSlide
-      })
-    }))
+        nextSlides.push(nextSlide)
+      }
+
+      return { slides: nextSlides }
+    })
 
     return updatedCount
   },
@@ -330,10 +491,10 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
     const isTarget = (s: Slide): boolean =>
       s.type === 'text' &&
       s.source?.songId === song.id &&
-      (sectionId ? s.source.sectionId === sectionId : true)
+      (sectionId ? !isSongTitleSlide(s) && s.source.sectionId === sectionId : true)
 
     const replacement = sectionId
-      ? generatedSlides.filter((g) => g.source?.sectionId === sectionId)
+      ? generatedSlides.filter((g) => !isSongTitleSlide(g) && g.source?.sectionId === sectionId)
       : generatedSlides
 
     const firstIdx = currentSlides.findIndex(isTarget)
@@ -536,65 +697,96 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
   },
 
   duplicateSlide: (id: string) => {
+    const duplicated = get().duplicateSlides([id])
+    return duplicated[0] ?? null
+  },
+
+  duplicateSlides: (ids: string[]) => {
     const { slides } = get()
-    const index = slides.findIndex((slide) => slide.id === id)
-    if (index === -1) return null
+    if (ids.length === 0) return []
+    const idSet = new Set(ids)
+    const selectedEntries = slides
+      .map((slide, index) => ({ slide, index }))
+      .filter(({ slide }) => idSet.has(slide.id))
+    if (selectedEntries.length === 0) return []
 
-    const original = slides[index]
-    const copy: Slide = {
-      ...original,
-      id: crypto.randomUUID(),
-      background: {
-        ...original.background,
-        overlay: { ...original.background.overlay }
-      },
-      ...(original.elements
-        ? {
-            elements: original.elements.map((el) => ({
-              ...structuredClone(el),
-              id: crypto.randomUUID()
-            }))
-          }
-        : {})
-    }
-
+    const copies = selectedEntries.map(({ slide }) => cloneSlideWithNewIds(slide))
+    const insertAfterIndex = selectedEntries[selectedEntries.length - 1].index
     const nextSlides = [...slides]
-    nextSlides.splice(index + 1, 0, copy)
+    nextSlides.splice(insertAfterIndex + 1, 0, ...copies)
+    const copyIds = copies.map((c) => c.id)
 
-    set({
+    set((state) => ({
+      historyPast: [
+        ...state.historyPast.slice(-(MAX_ELEMENT_HISTORY - 1)),
+        cloneSlidesForHistory(state.slides)
+      ],
+      historyFuture: [],
       slides: nextSlides,
-      selectedSlideId: copy.id
-    })
+      selectedSlideId: copyIds[0],
+      selectedSlideIds: copyIds,
+      selectionAnchorSlideId: copyIds[0],
+      selectedElementIds: [],
+      editingElementId: null
+    }))
 
-    return copy
+    return copies
   },
 
   deleteSlide: (id: string) => {
-    const { slides, selectedSlideId, liveSlideId, presentationStatus } = get()
-    const deletedIndex = slides.findIndex((slide) => slide.id === id)
-    if (deletedIndex === -1) {
+    return get().deleteSlides([id])
+  },
+
+  deleteSlides: (ids: string[]) => {
+    const { slides, selectedSlideId, selectedSlideIds, liveSlideId, presentationStatus } = get()
+    if (ids.length === 0) {
+      return { liveSlideChanged: false, nextLiveSlide: null }
+    }
+    const idSet = new Set(ids)
+    const firstDeletedIndex = slides.findIndex((slide) => idSet.has(slide.id))
+    if (firstDeletedIndex === -1) {
       return { liveSlideChanged: false, nextLiveSlide: null }
     }
 
-    const nextSlides = slides.filter((slide) => slide.id !== id)
+    const nextSlides = slides.filter((slide) => !idSet.has(slide.id))
+    const nextValidIds = new Set(nextSlides.map((slide) => slide.id))
     const nextSelectedId =
-      selectedSlideId === id ? getNearestSlideId(nextSlides, deletedIndex) : selectedSlideId
+      selectedSlideId && nextValidIds.has(selectedSlideId)
+        ? selectedSlideId
+        : getNearestSlideId(nextSlides, firstDeletedIndex)
+    const remainingSelected = selectedSlideIds.filter((id) => nextValidIds.has(id))
+    const nextSelectedIds =
+      remainingSelected.length > 0
+        ? remainingSelected
+        : nextSelectedId !== null
+          ? [nextSelectedId]
+          : []
 
     let nextLiveId = liveSlideId
     let liveSlideChanged = false
 
-    if (presentationStatus === 'live' && liveSlideId === id) {
-      nextLiveId = getNearestSlideId(nextSlides, deletedIndex)
+    if (presentationStatus === 'live' && liveSlideId && idSet.has(liveSlideId)) {
+      nextLiveId = getNearestSlideId(nextSlides, firstDeletedIndex)
       liveSlideChanged = true
-    } else if (liveSlideId === id) {
+    } else if (liveSlideId && idSet.has(liveSlideId)) {
       nextLiveId = null
     }
 
-    set({
+    const previousSnapshot = cloneSlidesForHistory(slides)
+    set((state) => ({
+      historyPast: [
+        ...state.historyPast.slice(-(MAX_ELEMENT_HISTORY - 1)),
+        previousSnapshot
+      ],
+      historyFuture: [],
       slides: nextSlides,
       selectedSlideId: nextSelectedId,
+      selectedSlideIds: nextSelectedIds,
+      selectionAnchorSlideId: nextSelectedId,
+      selectedElementIds: [],
+      editingElementId: null,
       liveSlideId: nextLiveId
-    })
+    }))
 
     const nextLiveSlide =
       liveSlideChanged && nextLiveId !== null
@@ -624,7 +816,103 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
   },
 
   selectSlide: (id: string) => {
-    set({ selectedSlideId: id, selectedElementIds: [], editingElementId: null })
+    set({
+      selectedSlideId: id,
+      selectedSlideIds: [id],
+      selectionAnchorSlideId: id,
+      selectedElementIds: [],
+      editingElementId: null
+    })
+  },
+
+  selectSlideWithMode: (id: string, mode: 'single' | 'toggle' | 'range') => {
+    const { slides, selectedSlideIds, selectedSlideId, selectionAnchorSlideId } = get()
+    const clickedIndex = slides.findIndex((s) => s.id === id)
+    if (clickedIndex === -1) return
+
+    if (mode === 'single') {
+      set({
+        selectedSlideId: id,
+        selectedSlideIds: [id],
+        selectionAnchorSlideId: id,
+        selectedElementIds: [],
+        editingElementId: null
+      })
+      return
+    }
+
+    if (mode === 'toggle') {
+      const current = new Set(
+        selectedSlideIds.length > 0 ? selectedSlideIds : selectedSlideId ? [selectedSlideId] : []
+      )
+      if (current.has(id)) {
+        // Keep at least one slide selected in Preview if user tries to unselect the last one
+        if (current.size > 1) {
+          current.delete(id)
+        }
+      } else {
+        current.add(id)
+      }
+      const nextIds = slides.filter((s) => current.has(s.id)).map((s) => s.id)
+      const nextPrimary = current.has(id)
+        ? id
+        : (nextIds[nextIds.length - 1] ?? selectedSlideId ?? id)
+      set({
+        selectedSlideId: nextPrimary,
+        selectedSlideIds: nextIds,
+        selectionAnchorSlideId: id,
+        selectedElementIds: [],
+        editingElementId: null
+      })
+      return
+    }
+
+    // range selection (Shift + Click)
+    const anchorId = selectionAnchorSlideId ?? selectedSlideId ?? id
+    const anchorIndex = slides.findIndex((s) => s.id === anchorId)
+    if (anchorIndex === -1) {
+      set({
+        selectedSlideId: id,
+        selectedSlideIds: [id],
+        selectionAnchorSlideId: id,
+        selectedElementIds: [],
+        editingElementId: null
+      })
+      return
+    }
+    const start = Math.min(anchorIndex, clickedIndex)
+    const end = Math.max(anchorIndex, clickedIndex)
+    const rangeIds = slides.slice(start, end + 1).map((s) => s.id)
+    set({
+      selectedSlideId: id,
+      selectedSlideIds: rangeIds,
+      selectionAnchorSlideId: anchorId,
+      selectedElementIds: [],
+      editingElementId: null
+    })
+  },
+
+  selectAllSlides: () => {
+    const { slides, selectedSlideId } = get()
+    if (slides.length === 0) return
+    const allIds = slides.map((s) => s.id)
+    set({
+      selectedSlideIds: allIds,
+      selectedSlideId:
+        selectedSlideId && allIds.includes(selectedSlideId) ? selectedSlideId : allIds[0],
+      selectionAnchorSlideId: allIds[0],
+      selectedElementIds: [],
+      editingElementId: null
+    })
+  },
+
+  clearSlideSelection: () => {
+    const { selectedSlideId, slides } = get()
+    const fallbackId = selectedSlideId ?? slides[0]?.id ?? null
+    set({
+      selectedSlideIds: fallbackId ? [fallbackId] : [],
+      selectionAnchorSlideId: fallbackId
+    })
   },
 
   setLiveSlide: (id: string | null) => {
@@ -740,16 +1028,26 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
     const { historyPast, slides } = get()
     if (historyPast.length === 0) return false
     const previous = historyPast[historyPast.length - 1]
-    set((state) => ({
-      slides: previous,
-      historyPast: historyPast.slice(0, -1),
-      historyFuture: [cloneSlidesForHistory(slides), ...state.historyFuture].slice(
-        0,
-        MAX_ELEMENT_HISTORY
-      ),
-      selectedElementIds: [],
-      editingElementId: null
-    }))
+    set((state) => {
+      const reconciled = reconcileSelectedSlideIds(
+        previous,
+        state.selectedSlideIds,
+        state.selectedSlideId
+      )
+      return {
+        slides: previous,
+        historyPast: historyPast.slice(0, -1),
+        historyFuture: [cloneSlidesForHistory(slides), ...state.historyFuture].slice(
+          0,
+          MAX_ELEMENT_HISTORY
+        ),
+        selectedSlideId: reconciled.selectedSlideId,
+        selectedSlideIds: reconciled.selectedSlideIds,
+        selectionAnchorSlideId: reconciled.selectedSlideId,
+        selectedElementIds: [],
+        editingElementId: null
+      }
+    })
     return true
   },
 
@@ -757,16 +1055,26 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
     const { historyFuture, slides } = get()
     if (historyFuture.length === 0) return false
     const next = historyFuture[0]
-    set((state) => ({
-      slides: next,
-      historyPast: [
-        ...state.historyPast.slice(-(MAX_ELEMENT_HISTORY - 1)),
-        cloneSlidesForHistory(slides)
-      ],
-      historyFuture: historyFuture.slice(1),
-      selectedElementIds: [],
-      editingElementId: null
-    }))
+    set((state) => {
+      const reconciled = reconcileSelectedSlideIds(
+        next,
+        state.selectedSlideIds,
+        state.selectedSlideId
+      )
+      return {
+        slides: next,
+        historyPast: [
+          ...state.historyPast.slice(-(MAX_ELEMENT_HISTORY - 1)),
+          cloneSlidesForHistory(slides)
+        ],
+        historyFuture: historyFuture.slice(1),
+        selectedSlideId: reconciled.selectedSlideId,
+        selectedSlideIds: reconciled.selectedSlideIds,
+        selectionAnchorSlideId: reconciled.selectedSlideId,
+        selectedElementIds: [],
+        editingElementId: null
+      }
+    })
     return true
   },
 

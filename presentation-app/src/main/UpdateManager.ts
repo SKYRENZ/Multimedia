@@ -1,4 +1,7 @@
 import { app, BrowserWindow, shell } from 'electron'
+import { existsSync } from 'fs'
+import { homedir } from 'os'
+import { dirname, join, normalize } from 'path'
 import { autoUpdater, type UpdateInfo } from 'electron-updater'
 import { IPC_CHANNELS } from '../shared/ipc'
 import type {
@@ -12,6 +15,72 @@ import type { SettingsManager } from './SettingsManager'
 
 const GITHUB_RELEASES_URL = 'https://github.com/SKYRENZ/Multimedia/releases'
 const PROVIDER_LABEL = 'GitHub Releases (SKYRENZ/Multimedia)'
+
+function resolveCurrentInstallPath(): string | null {
+  if (!app.isPackaged) return null
+  try {
+    const exePath = app.getPath('exe')
+    if (process.platform === 'darwin') {
+      const marker = '.app/'
+      const idx = exePath.indexOf(marker)
+      if (idx !== -1) {
+        return normalize(exePath.slice(0, idx + 4))
+      }
+    }
+    return normalize(dirname(exePath))
+  } catch {
+    return null
+  }
+}
+
+function normalizePathForCompare(p: string): string {
+  const n = normalize(p).replace(/[\\/]+$/, '')
+  return process.platform === 'win32' ? n.toLowerCase() : n
+}
+
+/**
+ * Read-only check for duplicate SELAH installations in standard OS directories.
+ * Never modifies, moves, or deletes any discovered installations.
+ */
+function detectDuplicateInstallPaths(currentInstallPath: string | null): string[] {
+  if (!app.isPackaged) return []
+  const candidates: string[] = []
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local')
+    const programFiles = process.env.ProgramFiles ?? 'C:\\Program Files'
+    const programFilesX86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)'
+    const dirs = [
+      join(localAppData, 'Programs', 'SELAH'),
+      join(programFiles, 'SELAH'),
+      join(programFilesX86, 'SELAH')
+    ]
+    for (const dir of dirs) {
+      if (existsSync(join(dir, 'SELAH.exe'))) {
+        candidates.push(normalize(dir))
+      }
+    }
+  } else if (process.platform === 'darwin') {
+    const apps = ['/Applications/SELAH.app', join(homedir(), 'Applications', 'SELAH.app')]
+    for (const bundle of apps) {
+      if (existsSync(bundle)) {
+        candidates.push(normalize(bundle))
+      }
+    }
+  }
+
+  const currentNorm = currentInstallPath ? normalizePathForCompare(currentInstallPath) : null
+  const seen = new Set<string>()
+  const duplicates: string[] = []
+  for (const candidate of candidates) {
+    const norm = normalizePathForCompare(candidate)
+    if (seen.has(norm)) continue
+    seen.add(norm)
+    if (currentNorm && norm !== currentNorm) {
+      duplicates.push(candidate)
+    }
+  }
+  return duplicates
+}
 
 function detectRuntimeTarget(): UpdateRuntimeTarget {
   if (!app.isPackaged) return 'development'
@@ -85,10 +154,17 @@ export class UpdateManager {
     private readonly getMainWindow: () => BrowserWindow | null
   ) {
     const target = detectRuntimeTarget()
+    const installPath = resolveCurrentInstallPath()
     this.state = {
       status: target === 'development' ? 'dev-mode' : 'idle',
       runtimeTarget: target,
       currentVersion: app.getVersion(),
+      updateChannel: autoUpdater.channel ?? 'latest',
+      installPath,
+      previousInstallPath: null,
+      installPathChanged: false,
+      installPathVerified: target === 'development' ? true : installPath !== null,
+      duplicateInstallPaths: [],
       availableUpdate: null,
       progress: null,
       lastCheckedAt: null,
@@ -103,6 +179,46 @@ export class UpdateManager {
   public initialize(): void {
     if (this.initialized) return
     this.initialized = true
+
+    const currentInstallPath = resolveCurrentInstallPath()
+    const savedPrefs = this.settingsManager.getSettings().updates
+    const previousInstallPath = savedPrefs?.lastInstallPath ?? null
+    const installPathChanged = Boolean(
+      currentInstallPath &&
+        previousInstallPath &&
+        normalizePathForCompare(currentInstallPath) !==
+          normalizePathForCompare(previousInstallPath)
+    )
+    const duplicateInstallPaths = detectDuplicateInstallPaths(currentInstallPath)
+    const installPathVerified =
+      this.state.runtimeTarget === 'development' ||
+      (currentInstallPath !== null && !installPathChanged)
+
+    this.state = {
+      ...this.state,
+      updateChannel: autoUpdater.channel ?? 'latest',
+      installPath: currentInstallPath,
+      previousInstallPath,
+      installPathChanged,
+      installPathVerified,
+      duplicateInstallPaths
+    }
+
+    if (
+      currentInstallPath &&
+      (savedPrefs?.lastInstallPath !== currentInstallPath ||
+        savedPrefs?.lastInstalledVersion !== this.state.currentVersion)
+    ) {
+      void this.settingsManager.updateSettings({
+        updates: {
+          autoCheck: savedPrefs?.autoCheck ?? true,
+          autoDownload: savedPrefs?.autoDownload ?? false,
+          autoInstall: savedPrefs?.autoInstall ?? false,
+          lastInstallPath: currentInstallPath,
+          lastInstalledVersion: this.state.currentVersion
+        }
+      })
+    }
 
     autoUpdater.autoDownload = false
     autoUpdater.autoInstallOnAppQuit = false
@@ -190,7 +306,12 @@ export class UpdateManager {
 
     autoUpdater.on('error', (err) => {
       const message = formatUpdaterError(err)
-      const stage = this.state.status === 'downloading' ? 'download' : 'check'
+      const stage =
+        this.state.status === 'installing'
+          ? 'install'
+          : this.state.status === 'downloading'
+            ? 'download'
+            : 'check'
       this.updateState({
         status: 'failed',
         error: message,
@@ -232,6 +353,7 @@ export class UpdateManager {
   public getState(): UpdateStateSnapshot {
     return {
       ...this.state,
+      duplicateInstallPaths: [...this.state.duplicateInstallPaths],
       availableUpdate: this.state.availableUpdate ? { ...this.state.availableUpdate } : null,
       progress: this.state.progress ? { ...this.state.progress } : null,
       lastFailedAttempt: this.state.lastFailedAttempt ? { ...this.state.lastFailedAttempt } : null
@@ -330,7 +452,7 @@ export class UpdateManager {
     if (this.state.runtimeTarget === 'portable') {
       return {
         ok: false,
-        error: 'Portable builds must be replaced manually after closing StagePresenter.',
+        error: 'Portable builds must be replaced manually after closing SELAH.',
         state: this.getState()
       }
     }

@@ -6,9 +6,12 @@ import type {
   BibleChapterData,
   BiblePassageResult,
   BibleSearchHit,
+  BibleTranslationCatalog,
   BibleTranslationMeta,
   BibleVerse
 } from '../shared/types'
+import { validateTranslationMetadata, type BibleProvider } from './bible/BibleProvider'
+import { HelloAoBibleProvider } from './bible/HelloAoBibleProvider'
 
 interface RawBibleChapter {
   number: number
@@ -110,15 +113,11 @@ function validateBiblePayload(raw: unknown): LoadedBible | null {
   }
   if (!Array.isArray(obj.books)) return null
 
-  const metadata: BibleTranslationMeta = {
-    id: metaRaw.id,
-    name: metaRaw.name,
-    abbreviation: typeof metaRaw.abbreviation === 'string' ? metaRaw.abbreviation : metaRaw.id,
-    language: typeof metaRaw.language === 'string' ? metaRaw.language : 'Unknown',
-    edition: typeof metaRaw.edition === 'string' ? metaRaw.edition : '',
-    source: typeof metaRaw.source === 'string' ? metaRaw.source : '',
-    license: typeof metaRaw.license === 'string' ? metaRaw.license : ''
-  }
+  const metadata = validateTranslationMetadata(metaRaw, 'offline-local', {
+    offlineAvailable: true,
+    onlineAvailable: false
+  })
+  if (!metadata) return null
 
   const books: RawBibleBook[] = []
   const bookById = new Map<string, RawBibleBook>()
@@ -176,25 +175,170 @@ function validateBiblePayload(raw: unknown): LoadedBible | null {
  */
 export class BibleManager {
   private translations = new Map<string, LoadedBible>()
+  private bundledIds = new Set<string>()
+  private providers = new Map<string, BibleProvider>()
   private initialized = false
+
+  public getBundledIds(): Set<string> {
+    return new Set(this.bundledIds)
+  }
+
+  public async reloadUserPackages(): Promise<void> {
+    // Keep all bundled translations intact and reload userData/bibles packages cleanly
+    for (const id of Array.from(this.translations.keys())) {
+      if (!this.bundledIds.has(id)) {
+        this.translations.delete(id)
+      }
+    }
+    await this.loadFromDirectory(join(app.getPath('userData'), 'bibles'), false)
+  }
+
+  public registerProvider(provider: BibleProvider): void {
+    this.providers.set(provider.id, provider)
+  }
+
+  public getProviders(): BibleProvider[] {
+    return Array.from(this.providers.values())
+  }
+
+  public getProviderById(providerId: string): BibleProvider | undefined {
+    return this.providers.get(providerId)
+  }
+
+  public getTranslationCatalog(): BibleTranslationCatalog {
+    const installed: BibleTranslationMeta[] = []
+    const online: BibleTranslationMeta[] = []
+    const downloadable: BibleTranslationMeta[] = []
+
+    for (const meta of this.listTranslations()) {
+      if (meta.offlineAvailable !== false) {
+        installed.push(meta)
+      } else if (meta.onlineAvailable) {
+        online.push(meta)
+      } else if (meta.availabilityStatus === 'downloadable') {
+        downloadable.push(meta)
+      }
+    }
+
+    return { installed, online, downloadable }
+  }
 
   public async initialize(): Promise<void> {
     if (this.initialized) return
     this.initialized = true
 
-    const candidateDirs = [
+    const bundledDirs = [
       join(__dirname, '../../resources/bibles'),
-      join(process.resourcesPath, 'app.asar.unpacked/resources/bibles'),
-      join(app.getPath('userData'), 'bibles')
+      join(process.resourcesPath, 'app.asar.unpacked/resources/bibles')
     ]
-
-    for (const dir of candidateDirs) {
-      await this.loadFromDirectory(dir)
+    for (const dir of bundledDirs) {
+      await this.loadFromDirectory(dir, true)
     }
+    await this.loadFromDirectory(join(app.getPath('userData'), 'bibles'), false)
+
+    // Register built-in offline provider wrapping loaded local translations (including WEB)
+    this.registerProvider({
+      id: 'offline-local',
+      name: 'Local Offline Bible Library',
+      kind: 'offline',
+      listTranslations: () => this.listTranslations(),
+      getBooks: (translationId) => this.getBooks(translationId),
+      getChapter: (translationId, bookId, chapter) =>
+        this.getChapter(translationId, bookId, chapter),
+      lookupReference: (translationId, query) => this.lookupReference(translationId, query),
+      searchKeywords: (translationId, query, limit) =>
+        this.searchKeywords(translationId, query, limit),
+      isTranslationAvailable: (translationId) => this.translations.has(translationId),
+      isOfflineAvailable: (translationId) => this.translations.has(translationId)
+    })
+
+    // Register legitimate free-use online Bible provider (no API key required)
+    this.registerProvider(new HelloAoBibleProvider())
   }
 
   public listTranslations(): BibleTranslationMeta[] {
     return Array.from(this.translations.values()).map((t) => t.metadata)
+  }
+
+  public async listAllTranslations(): Promise<BibleTranslationMeta[]> {
+    const local = this.listTranslations()
+    const onlineProvider = this.providers.get('helloao-online')
+    if (!onlineProvider) return local
+    try {
+      const online = await onlineProvider.listTranslations()
+      return [...local, ...online]
+    } catch {
+      // Never break offline Bible access if online provider is unavailable
+      return local
+    }
+  }
+
+  public async getBooksAsync(translationId: string): Promise<BibleBookSummary[]> {
+    if (translationId.startsWith('helloao:')) {
+      const provider = this.providers.get('helloao-online')
+      if (!provider) return []
+      try {
+        return await provider.getBooks(translationId)
+      } catch {
+        return []
+      }
+    }
+    return this.getBooks(translationId)
+  }
+
+  public async getChapterAsync(
+    translationId: string,
+    bookId: string,
+    chapterNumber: number
+  ): Promise<BibleChapterData | null> {
+    if (translationId.startsWith('helloao:')) {
+      const provider = this.providers.get('helloao-online')
+      if (!provider) return null
+      try {
+        return await provider.getChapter(translationId, bookId, chapterNumber)
+      } catch {
+        return null
+      }
+    }
+    return this.getChapter(translationId, bookId, chapterNumber)
+  }
+
+  public async lookupReferenceAsync(
+    translationId: string,
+    rawQuery: string
+  ): Promise<BiblePassageResult> {
+    if (translationId.startsWith('helloao:')) {
+      const provider = this.providers.get('helloao-online')
+      if (!provider) {
+        return { ok: false, error: 'Online Bible provider is unavailable.' }
+      }
+      try {
+        return await provider.lookupReference(translationId, rawQuery)
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to look up online Bible reference.'
+        }
+      }
+    }
+    return this.lookupReference(translationId, rawQuery)
+  }
+
+  public async searchKeywordsAsync(
+    translationId: string,
+    rawQuery: string,
+    limit = 100
+  ): Promise<BibleSearchHit[]> {
+    if (translationId.startsWith('helloao:')) {
+      const provider = this.providers.get('helloao-online')
+      if (!provider) return []
+      try {
+        return await provider.searchKeywords(translationId, rawQuery, limit)
+      } catch {
+        return []
+      }
+    }
+    return this.searchKeywords(translationId, rawQuery, limit)
   }
 
   public getBooks(translationId: string): BibleBookSummary[] {
@@ -346,17 +490,20 @@ export class BibleManager {
     return hits
   }
 
-  private async loadFromDirectory(dirPath: string): Promise<void> {
+  private async loadFromDirectory(dirPath: string, isBundled = false): Promise<void> {
     try {
       const entries = await readdir(dirPath)
       for (const entry of entries) {
-        if (!entry.endsWith('.json')) continue
+        if (!entry.endsWith('.json') || entry === 'manifest.json') continue
         try {
           const content = await readFile(join(dirPath, entry), 'utf-8')
           const parsed = JSON.parse(content)
           const validated = validateBiblePayload(parsed)
           if (validated && !this.translations.has(validated.metadata.id)) {
             this.translations.set(validated.metadata.id, validated)
+            if (isBundled) {
+              this.bundledIds.add(validated.metadata.id)
+            }
           }
         } catch {
           // Skip corrupted or unreadable Bible file gracefully

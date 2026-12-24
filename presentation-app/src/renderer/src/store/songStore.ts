@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type {
   SlideStyle,
   Song,
+  SongLanguage,
   SongPersistenceDiagnostics,
   SongSaveStatus,
   SongSection,
@@ -38,7 +39,7 @@ function getNearestSongId(remaining: Song[], deletedIndex: number): string | nul
   return remaining[nearestIndex].id
 }
 
-export type SongMetadataPatch = Partial<Pick<Song, 'title' | 'artist' | 'copyright'>>
+export type SongMetadataPatch = Partial<Pick<Song, 'title' | 'artist' | 'copyright' | 'language'>>
 export type SongSectionPatch = Partial<Pick<SongSection, 'type' | 'label' | 'lyrics'>>
 
 interface SongStoreState {
@@ -56,7 +57,7 @@ interface SongStoreState {
   flushPendingSaves: () => Promise<void>
   selectSong: (songId: string | null) => void
   selectSection: (sectionId: string | null) => void
-  createSong: () => Promise<Song | null>
+  createSong: (language?: SongLanguage) => Promise<Song | null>
   updateSongMetadata: (songId: string, patch: SongMetadataPatch) => void
   updateSongStyle: (songId: string, style: SlideStyle) => void
   saveSong: (songId: string) => Promise<boolean>
@@ -183,7 +184,7 @@ export const useSongStore = create<SongStoreState>((set, get) => {
       set({ selectedSectionId: sectionId })
     },
 
-    createSong: async () => {
+    createSong: async (language: SongLanguage = 'uncategorized') => {
       if (!canWrite()) {
         set({
           storageError:
@@ -204,6 +205,7 @@ export const useSongStore = create<SongStoreState>((set, get) => {
         title: 'Untitled Song',
         artist: '',
         copyright: '',
+        language,
         sections: [firstSection],
         presentationOrder: [firstSection.id],
         createdAt: now,

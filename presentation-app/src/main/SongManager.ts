@@ -6,6 +6,7 @@ import type {
   SaveSongResult,
   Song,
   SongDiagnosticEvent,
+  SongLanguage,
   SongLibraryLoadResult,
   SongPersistenceDiagnostics,
   SongSection,
@@ -43,6 +44,14 @@ function sanitizeSection(raw: unknown): SongSection | null {
   }
 }
 
+const VALID_SONG_LANGUAGES = new Set<SongLanguage>(['english', 'tagalog', 'uncategorized'])
+
+function sanitizeSongLanguage(raw: unknown): SongLanguage {
+  return typeof raw === 'string' && VALID_SONG_LANGUAGES.has(raw as SongLanguage)
+    ? (raw as SongLanguage)
+    : 'uncategorized'
+}
+
 function sanitizeSong(raw: unknown): Song | null {
   if (!raw || typeof raw !== 'object') return null
   const record = raw as Record<string, unknown>
@@ -66,6 +75,7 @@ function sanitizeSong(raw: unknown): Song | null {
     title: typeof record.title === 'string' ? record.title : 'Untitled Song',
     artist: typeof record.artist === 'string' ? record.artist : '',
     copyright: typeof record.copyright === 'string' ? record.copyright : '',
+    language: sanitizeSongLanguage(record.language),
     sections,
     presentationOrder,
     ...(record.style && typeof record.style === 'object'

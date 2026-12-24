@@ -1,9 +1,77 @@
 import type { Slide, SlideTransition } from '@shared/types'
 
+export const LOGICAL_CANVAS_WIDTH = 1920
+export const LOGICAL_CANVAS_HEIGHT = 1080
+
 export const DEFAULT_SLIDE_TRANSITION: SlideTransition = {
   effect: 'fade',
   durationMs: 500,
   direction: 'left'
+}
+
+export function computeSlideScale(width: number, height: number): number | null {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return null
+  }
+  return Math.min(width / LOGICAL_CANVAS_WIDTH, height / LOGICAL_CANVAS_HEIGHT)
+}
+
+export interface TransitionDiagnosticEvent {
+  timestamp: number
+  phase: 'start' | 'complete' | 'interrupt' | 'skip' | 'error'
+  effect: SlideTransition['effect']
+  durationMs: number
+  outgoingSlideId: string | null
+  incomingSlideId: string | null
+  sameBackground: boolean
+  outputWidth: number
+  outputHeight: number
+  scale: number | null
+  reason?: string
+}
+
+const MAX_TRANSITION_DIAGNOSTICS = 60
+const transitionDiagnosticsBuffer: TransitionDiagnosticEvent[] = []
+
+export function recordTransitionDiagnostic(
+  event: Omit<TransitionDiagnosticEvent, 'timestamp'>
+): void {
+  const entry: TransitionDiagnosticEvent = {
+    timestamp: Date.now(),
+    ...event
+  }
+  transitionDiagnosticsBuffer.push(entry)
+  if (transitionDiagnosticsBuffer.length > MAX_TRANSITION_DIAGNOSTICS) {
+    transitionDiagnosticsBuffer.splice(
+      0,
+      transitionDiagnosticsBuffer.length - MAX_TRANSITION_DIAGNOSTICS
+    )
+  }
+  if (typeof window !== 'undefined' && import.meta.env.DEV) {
+    console.debug('[SELAH Transition]', entry)
+  }
+}
+
+export function getTransitionDiagnostics(): TransitionDiagnosticEvent[] {
+  return [...transitionDiagnosticsBuffer]
+}
+
+export function clearTransitionDiagnostics(): void {
+  transitionDiagnosticsBuffer.length = 0
+}
+
+export function formatTransitionDiagnosticsReport(): string {
+  if (transitionDiagnosticsBuffer.length === 0) {
+    return 'No transition diagnostic events recorded.'
+  }
+  return transitionDiagnosticsBuffer
+    .map((ev) => {
+      const time = new Date(ev.timestamp).toISOString().split('T')[1].slice(0, 12)
+      const scaleStr = ev.scale !== null ? ev.scale.toFixed(4) : 'unmeasured'
+      const reasonStr = ev.reason ? ` (${ev.reason})` : ''
+      return `[${time}] [${ev.phase.toUpperCase()}] effect=${ev.effect} dur=${ev.durationMs}ms out=${ev.outgoingSlideId ?? 'none'} in=${ev.incomingSlideId ?? 'none'} sameBg=${ev.sameBackground} size=${ev.outputWidth}x${ev.outputHeight} scale=${scaleStr}${reasonStr}`
+    })
+    .join('\n')
 }
 
 export function getIncomingAnimationStyle(transition: SlideTransition): React.CSSProperties {

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import type { DebugEventEntry } from '@shared/types'
 import { useDebugStore } from '../store/debugStore'
 import { useMediaStore } from '../store/mediaStore'
+import { formatTransitionDiagnosticsReport } from '../utils/slideTransitionUtils'
 
 interface DebugPanelProps {
   isLive: boolean
@@ -91,6 +92,10 @@ export function DebugPanel({
       `Request Status: ${lastIpc.requestStatus}`,
       `Response Status: ${lastIpc.responseStatus}`,
       `Response Structure: ${lastIpc.responseStructure}`,
+      '',
+      '=== TRANSITION DIAGNOSTICS ===',
+      '',
+      formatTransitionDiagnosticsReport(),
       '',
       '=== RECENT EVENTS ===',
       ''
