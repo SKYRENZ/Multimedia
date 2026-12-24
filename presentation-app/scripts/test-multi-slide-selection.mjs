@@ -120,11 +120,17 @@ test('SlideSidebar disables drag during multi-selection and modifier clicks', ()
   )
 })
 
-test('App.tsx wires bulk selection props to both SlideSidebar instances', () => {
+test('App.tsx wires bulk selection props to SlideSidebar, SlideSorterView, and CompactListView', () => {
   const occurrences = app.match(/onDuplicateSlides=\{duplicateSlides\}/g) ?? []
-  assert.equal(occurrences.length, 2, 'Expected onDuplicateSlides on both SlideSidebar instances')
+  assert.ok(
+    occurrences.length >= 4,
+    `Expected >= 4 onDuplicateSlides bindings, found ${occurrences.length}`
+  )
   const delOccurrences = app.match(/onDeleteSlides=\{handleDeleteSlides\}/g) ?? []
-  assert.equal(delOccurrences.length, 2, 'Expected onDeleteSlides on both SlideSidebar instances')
+  assert.ok(
+    delOccurrences.length >= 4,
+    `Expected >= 4 onDeleteSlides bindings, found ${delOccurrences.length}`
+  )
 })
 
 console.log(`\nAll ${passed} multi-slide selection tests passed!\n`)

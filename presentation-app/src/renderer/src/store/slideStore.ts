@@ -23,6 +23,7 @@ import {
   buildSongTitleSlide,
   isSongTitleSlide
 } from '../utils/songSlides'
+import { formatSongSectionSlideLabel } from '../utils/slideLabels'
 
 export const DEFAULT_SLIDE_TRANSITION: SlideTransition = {
   effect: 'fade',
@@ -180,11 +181,13 @@ interface SlideStoreState {
   updateBibleSlide: (id: string, patch: BibleSlidePatch) => void
   updateSlideBackground: (id: string, patch: BackgroundPatch) => void
   updateSlideTransition: (id: string, patch: Partial<SlideTransition>) => void
+  updateSlideLabel: (id: string, label: string | undefined) => void
   duplicateSlide: (id: string) => Slide | null
   duplicateSlides: (ids: string[]) => Slide[]
   deleteSlide: (id: string) => DeleteSlideResult
   deleteSlides: (ids: string[]) => DeleteSlideResult
   reorderSlides: (fromIndex: number, toIndex: number) => void
+  reorderSlidesGroup: (ids: string[], targetIndex: number) => void
   selectSlide: (id: string) => void
   selectSlideWithMode: (id: string, mode: 'single' | 'toggle' | 'range') => void
   selectAllSlides: () => void
@@ -465,8 +468,19 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
         }
         // Preserve custom Phase 9 elements and only overwrite text directly for unsplit slides
         const shouldUpdateText = !slide.source.totalParts || slide.source.totalParts <= 1
+        const nextSource = { ...slide.source, sectionLabel: section.label }
+        const nextLabel =
+          slide.label && slide.label.trim().length > 0
+            ? slide.label
+            : formatSongSectionSlideLabel(
+                section.label,
+                slide.source.partIndex ?? 0,
+                slide.source.totalParts ?? 1
+              )
         let nextSlide: TextSlide =
-          shouldUpdateText && !slide.hasLyricEdits ? { ...slide, text: section.lyrics } : slide
+          shouldUpdateText && !slide.hasLyricEdits
+            ? { ...slide, text: section.lyrics, label: nextLabel, source: nextSource }
+            : { ...slide, label: nextLabel, source: nextSource }
         if (effectiveStyle && !slide.hasCustomStyleOverride) {
           const styled = applyStyleToSlide(nextSlide, effectiveStyle, false)
           if (styled.type === 'text') {
@@ -695,6 +709,24 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
     }))
   },
 
+  updateSlideLabel: (id: string, label: string | undefined) => {
+    const trimmed = label?.trim()
+    set((state) => ({
+      slides: state.slides.map((slide) => {
+        if (slide.id !== id) return slide
+        if (!trimmed) {
+          const next = { ...slide }
+          delete next.label
+          return next
+        }
+        return {
+          ...slide,
+          label: trimmed
+        }
+      })
+    }))
+  },
+
   duplicateSlide: (id: string) => {
     const duplicated = get().duplicateSlides([id])
     return duplicated[0] ?? null
@@ -809,6 +841,38 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
     nextSlides.splice(toIndex, 0, moved)
 
     set({ slides: nextSlides })
+  },
+
+  reorderSlidesGroup: (ids: string[], targetIndex: number) => {
+    const { slides } = get()
+    if (ids.length === 0 || slides.length < 2) return
+    const idSet = new Set(ids)
+    const movingSlides = slides.filter((s) => idSet.has(s.id))
+    if (movingSlides.length === 0) return
+    const remaining = slides.filter((s) => !idSet.has(s.id))
+
+    // Adjust target index by how many moving slides originally appeared before it
+    const clampedRaw = Math.max(0, Math.min(slides.length, targetIndex))
+    let beforeCount = 0
+    for (let i = 0; i < clampedRaw; i++) {
+      if (idSet.has(slides[i].id)) beforeCount += 1
+    }
+    const insertAt = Math.max(0, Math.min(remaining.length, clampedRaw - beforeCount))
+    const nextSlides = [
+      ...remaining.slice(0, insertAt),
+      ...movingSlides,
+      ...remaining.slice(insertAt)
+    ]
+
+    const changed = nextSlides.some((s, i) => s.id !== slides[i].id)
+    if (!changed) return
+
+    const previousSnapshot = cloneSlidesForHistory(slides)
+    set((state) => ({
+      historyPast: [...state.historyPast.slice(-(MAX_ELEMENT_HISTORY - 1)), previousSnapshot],
+      historyFuture: [],
+      slides: nextSlides
+    }))
   },
 
   selectSlide: (id: string) => {

@@ -44,6 +44,8 @@ export const DEFAULT_WORKSPACE_PREFERENCES: WorkspacePreferences = {
   rightSidebarWidth: 300,
   lastSettingsTab: 'general',
   editorZoom: 'fit',
+  slideViewMode: 'editor',
+  sorterThumbnailSize: 'medium',
   songFoldersExpanded: { ...DEFAULT_SONG_FOLDERS_EXPANDED }
 }
 
@@ -103,6 +105,12 @@ function sanitizeWorkspacePreferences(raw: unknown): WorkspacePreferences {
       (typeof r.editorZoom === 'number' && r.editorZoom >= 0.25 && r.editorZoom <= 1.5)
         ? r.editorZoom
         : 'fit',
+    slideViewMode:
+      r.slideViewMode === 'sorter' || r.slideViewMode === 'list' ? r.slideViewMode : 'editor',
+    sorterThumbnailSize:
+      r.sorterThumbnailSize === 'small' || r.sorterThumbnailSize === 'large'
+        ? r.sorterThumbnailSize
+        : 'medium',
     songFoldersExpanded: sanitizeSongFoldersExpanded(r.songFoldersExpanded)
   }
 }

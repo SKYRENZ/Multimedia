@@ -94,9 +94,12 @@ export function generateBibleSlides(params: {
         }
       : createDefaultBackground()
 
+    const refLabel = formatReferenceLabel(chapterData.bookName, chapterData.chapter, first, last)
+
     return {
       id: crypto.randomUUID(),
       type: 'bible',
+      label: `Scripture · ${refLabel}`,
       background: bg,
       translationId: translation.id,
       translationAbbr: translation.abbreviation,
@@ -105,7 +108,7 @@ export function generateBibleSlides(params: {
       chapter: chapterData.chapter,
       startVerse: first,
       endVerse: last,
-      referenceLabel: formatReferenceLabel(chapterData.bookName, chapterData.chapter, first, last),
+      referenceLabel: refLabel,
       text,
       textColor: formatting.textColor,
       fontFamily: formatting.fontFamily,
