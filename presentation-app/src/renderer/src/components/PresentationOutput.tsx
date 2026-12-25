@@ -1,5 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { OutputMode, PresentationState, Slide, SlideTransition } from '@shared/types'
+import type {
+  OutputMode,
+  PresentationState,
+  PresentationTroubleshootingConfig,
+  Slide,
+  SlideTransition
+} from '@shared/types'
 import { SlideRenderer } from './SlideRenderer'
 import {
   DEFAULT_SLIDE_TRANSITION as DEFAULT_TRANSITION,
@@ -45,6 +51,31 @@ export function PresentationOutput(): React.JSX.Element {
     scale: null
   })
   const metricsRef = useRef<OutputMetrics>({ width: 0, height: 0, scale: null })
+  const [troubleshooting, setTroubleshooting] = useState<PresentationTroubleshootingConfig>({
+    softwareRendering: false,
+    fullscreenStrategy: 'borderless',
+    transitionsEnabled: true,
+    videoBackgroundsEnabled: true
+  })
+  const transitionsEnabledRef = useRef(true)
+
+  useEffect(() => {
+    if (!window.api.getTroubleshootingConfig) return
+    let active = true
+    void window.api.getTroubleshootingConfig().then((cfg) => {
+      if (!active) return
+      transitionsEnabledRef.current = cfg.transitionsEnabled
+      setTroubleshooting(cfg)
+    })
+    const unsub = window.api.onTroubleshootingConfigChanged?.((cfg) => {
+      transitionsEnabledRef.current = cfg.transitionsEnabled
+      setTroubleshooting(cfg)
+    })
+    return () => {
+      active = false
+      unsub?.()
+    }
+  }, [])
 
   const [state, setState] = useState<PresentationState>({
     isLive: false,
@@ -184,6 +215,7 @@ export function PresentationOutput(): React.JSX.Element {
         nextState.outputMode === 'normal' &&
         !returningFromHidden &&
         !reducedMotion &&
+        transitionsEnabledRef.current &&
         transition.effect !== 'none' &&
         transition.durationMs > 0
       ) {
@@ -329,7 +361,13 @@ export function PresentationOutput(): React.JSX.Element {
                 ...outgoingAnimStyle
               }}
             >
-              <SlideRenderer slide={anim.outgoingSlide} mode="output" paused scale={outputScale} />
+              <SlideRenderer
+                slide={anim.outgoingSlide}
+                mode="output"
+                paused
+                scale={outputScale}
+                disableVideo={!troubleshooting.videoBackgroundsEnabled}
+              />
             </div>
           )}
 
@@ -358,6 +396,7 @@ export function PresentationOutput(): React.JSX.Element {
                 mode="output"
                 paused={state.outputMode === 'frozen'}
                 scale={outputScale}
+                disableVideo={!troubleshooting.videoBackgroundsEnabled}
               />
             </div>
           )}
@@ -372,6 +411,7 @@ export function PresentationOutput(): React.JSX.Element {
               layers="background"
               paused={state.outputMode === 'frozen'}
               scale={outputScale}
+              disableVideo={!troubleshooting.videoBackgroundsEnabled}
             />
           </div>
 

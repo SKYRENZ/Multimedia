@@ -7,7 +7,9 @@ import type {
   DiagnosticSnapshot,
   DiagnosticStatus,
   DiagnosticTestResult,
-  DisplayInfo
+  DisplayInfo,
+  MacOSPresentationDiagnostics,
+  PresentationTroubleshootingConfig
 } from '@shared/types'
 
 const CATEGORY_META: { id: DiagnosticCategory; label: string; subtitle: string }[] = [
@@ -201,6 +203,83 @@ function buildCompatibilityReport(compat: DevCompatibilitySnapshot): string {
   ].join('\n')
 }
 
+function sanitizeReportText(input: string): string {
+  return input
+    .replace(/[A-Za-z]:\\Users\\[^\\\s]+/g, '<userHome>')
+    .replace(/\/Users\/[^/\s]+/g, '<userHome>')
+    .replace(/\/home\/[^/\s]+/g, '<userHome>')
+}
+
+function buildMacOSPresentationReport(diag: MacOSPresentationDiagnostics): string {
+  const lines: string[] = [
+    'MACOS PRESENTATION DIAGNOSTICS',
+    '',
+    `Generated: ${new Date(diag.generatedAt).toISOString()}`,
+    `Platform: ${diag.platform} (OS release: ${diag.osRelease})`,
+    `macOS Version: ${diag.macOSVersion ?? 'Not applicable / unavailable'}`,
+    `CPU Architecture: ${diag.arch}${diag.isRosetta === true ? ' (Running under Rosetta 2)' : diag.isRosetta === false ? ' (Native)' : ''}`,
+    `Electron Version: ${diag.electronVersion}`,
+    `Chromium Version: ${diag.chromiumVersion}`,
+    `Build Mode: ${diag.isPackaged ? 'Packaged' : 'Development'}`,
+    '',
+    '=== GPU ===',
+    `Hardware Acceleration: ${diag.hardwareAccelerationEnabled ? 'Enabled' : 'Disabled / Software Fallback'}`,
+    `Software Rendering Requested (dev): ${diag.softwareRenderingRequested ? 'Yes' : 'No'}`,
+    `GPU Info: ${diag.gpuInfoSummary ?? 'Unavailable'}`,
+    `GPU Compositing: ${diag.gpuFeatureStatus?.gpu_compositing ?? 'Unavailable'}`,
+    `WebGL: ${diag.gpuFeatureStatus?.webgl ?? 'Unavailable'}`,
+    `Video Decode: ${diag.gpuFeatureStatus?.video_decode ?? 'Unavailable'}`,
+    '',
+    '=== EXTERNAL DISPLAYS ==='
+  ]
+
+  if (diag.displays.length === 0) {
+    lines.push('No displays detected.')
+  } else {
+    for (const d of diag.displays) {
+      lines.push(
+        `- ID ${d.id} | ${d.label} | ${d.isPrimary ? 'Primary' : 'Secondary'} | bounds=${d.bounds.x},${d.bounds.y} ${d.bounds.width}x${d.bounds.height} | workArea=${d.workArea.x},${d.workArea.y} ${d.workArea.width}x${d.workArea.height} | scale=${d.scaleFactor} | refresh=${d.displayFrequency ? `${d.displayFrequency}Hz` : 'Unavailable'} | rotation=${d.rotation ?? 'Unavailable'}`
+      )
+    }
+  }
+
+  const w = diag.presentationWindow
+  lines.push(
+    '',
+    '=== PRESENTATION WINDOW ===',
+    `Open: ${w.exists ? 'Yes' : 'No'}`,
+    `Visible: ${w.visible ? 'Yes' : 'No'}`,
+    `Strategy: ${w.strategy}`,
+    `isFullScreen: ${w.isFullScreen ? 'Yes' : 'No'}`,
+    `isSimpleFullScreen: ${w.isSimpleFullScreen ? 'Yes' : 'No'}`,
+    `isAlwaysOnTop: ${w.isAlwaysOnTop ? 'Yes' : 'No'}`,
+    `Window Bounds: ${w.bounds ? `${w.bounds.x},${w.bounds.y} ${w.bounds.width}x${w.bounds.height}` : 'N/A'}`,
+    `Content Bounds: ${w.contentBounds ? `${w.contentBounds.x},${w.contentBounds.y} ${w.contentBounds.width}x${w.contentBounds.height}` : 'N/A'}`,
+    `Output Resolution: ${diag.outputResolution ?? 'Unavailable'}`,
+    `Display Scale Factor: ${diag.displayScaleFactor ?? 'Unavailable'}`,
+    `Active Transition: ${diag.activeTransition ?? 'None / No active slide'}`,
+    '',
+    '=== ERRORS ===',
+    `Renderer Errors: ${diag.rendererErrors.length}`,
+    ...diag.rendererErrors.map(
+      (e) =>
+        `  - [${new Date(e.timestamp).toISOString()}] ${e.windowRole ?? 'renderer'}: ${e.reason} (code=${e.exitCode ?? 'n/a'})`
+    ),
+    `GPU Process Errors: ${diag.gpuErrors.length}`,
+    ...diag.gpuErrors.map(
+      (e) =>
+        `  - [${new Date(e.timestamp).toISOString()}] ${e.reason} (code=${e.exitCode ?? 'n/a'})`
+    )
+  )
+
+  if (diag.warnings.length > 0) {
+    lines.push('', '=== WARNINGS ===', ...diag.warnings.map((warn) => `- ${warn}`))
+  }
+
+  lines.push('', 'END OF REPORT')
+  return sanitizeReportText(lines.join('\n'))
+}
+
 interface SystemDiagnosticsPanelProps {
   displays: DisplayInfo[]
   selectedDisplayId: number | null
@@ -224,6 +303,12 @@ export function SystemDiagnosticsPanel({
   const [compat, setCompat] = useState<DevCompatibilitySnapshot | null>(null)
   const [compatBusy, setCompatBusy] = useState(false)
   const [compatCopied, setCompatCopied] = useState(false)
+  const [macDiag, setMacDiag] = useState<MacOSPresentationDiagnostics | null>(null)
+  const [macDiagCopied, setMacDiagCopied] = useState(false)
+  const [macDiagBusy, setMacDiagBusy] = useState(false)
+  const [troubleshooting, setTroubleshooting] = useState<PresentationTroubleshootingConfig | null>(
+    null
+  )
 
   const effectiveTargetDisplayId = targetDisplayId ?? selectedDisplayId ?? displays[0]?.id ?? null
 
@@ -242,6 +327,14 @@ export function SystemDiagnosticsPanel({
     if (window.api.getCompatibilitySnapshot) {
       void window.api.getCompatibilitySnapshot().then((c) => {
         if (active) setCompat(c)
+      })
+    }
+    void window.api.getMacOSPresentationDiagnostics().then((d) => {
+      if (active) setMacDiag(d)
+    })
+    if (window.api.getTroubleshootingConfig) {
+      void window.api.getTroubleshootingConfig().then((cfg) => {
+        if (active) setTroubleshooting(cfg)
       })
     }
     return () => {
@@ -651,6 +744,186 @@ export function SystemDiagnosticsPanel({
           </div>
         )
       })}
+
+      {/* macOS Presentation Diagnostics */}
+      {macDiag && (
+        <div className="space-y-2.5 rounded-lg border border-zinc-800 bg-zinc-950/70 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold text-zinc-100">
+                MACOS PRESENTATION DIAGNOSTICS
+              </div>
+              <div className="text-[11px] text-zinc-400">
+                {macDiag.platform} ({macDiag.arch})
+                {macDiag.macOSVersion ? ` · macOS ${macDiag.macOSVersion}` : ''} · Electron{' '}
+                {macDiag.electronVersion}
+                {macDiag.isRosetta === true ? ' · Rosetta 2' : ''}
+              </div>
+            </div>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                disabled={macDiagBusy}
+                onClick={async () => {
+                  setMacDiagBusy(true)
+                  try {
+                    setMacDiag(await window.api.getMacOSPresentationDiagnostics())
+                  } finally {
+                    setMacDiagBusy(false)
+                  }
+                }}
+                className="cursor-pointer rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700 disabled:opacity-50"
+              >
+                {macDiagBusy ? 'Refreshing...' : 'Refresh'}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(buildMacOSPresentationReport(macDiag))
+                  setMacDiagCopied(true)
+                  setTimeout(() => setMacDiagCopied(false), 2000)
+                }}
+                className="cursor-pointer rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200 hover:bg-zinc-800"
+              >
+                {macDiagCopied ? 'Copied!' : 'Copy macOS Diagnostic Report'}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 text-[11px]">
+            <div className="rounded border border-zinc-800 bg-zinc-900/60 p-2">
+              <div className="font-semibold text-zinc-300">GPU &amp; RENDERING</div>
+              <div className="mt-1 text-zinc-400">
+                Hardware Accel:{' '}
+                <span
+                  className={
+                    macDiag.hardwareAccelerationEnabled ? 'text-emerald-300' : 'text-amber-300'
+                  }
+                >
+                  {macDiag.hardwareAccelerationEnabled ? 'Enabled' : 'Software Fallback'}
+                </span>
+              </div>
+              <div className="truncate text-zinc-400">
+                Compositing: {macDiag.gpuFeatureStatus?.gpu_compositing ?? 'Unavailable'}
+              </div>
+              <div className="truncate text-zinc-400">
+                Video Decode: {macDiag.gpuFeatureStatus?.video_decode ?? 'Unavailable'}
+              </div>
+              <div className="truncate text-zinc-400">
+                GPU Info: {macDiag.gpuInfoSummary ?? 'Unavailable'}
+              </div>
+            </div>
+            <div className="rounded border border-zinc-800 bg-zinc-900/60 p-2">
+              <div className="font-semibold text-zinc-300">OUTPUT WINDOW</div>
+              <div className="mt-1 text-zinc-400">
+                Strategy: {macDiag.presentationWindow.strategy}
+              </div>
+              <div className="text-zinc-400">
+                Fullscreen:{' '}
+                {macDiag.presentationWindow.isFullScreen
+                  ? 'native'
+                  : macDiag.presentationWindow.isSimpleFullScreen
+                    ? 'simple'
+                    : 'off'}
+              </div>
+              <div className="text-zinc-400">
+                Bounds:{' '}
+                {macDiag.presentationWindow.bounds
+                  ? `${macDiag.presentationWindow.bounds.width}×${macDiag.presentationWindow.bounds.height} @ (${macDiag.presentationWindow.bounds.x},${macDiag.presentationWindow.bounds.y})`
+                  : 'Not open'}
+              </div>
+              <div className="text-zinc-400">
+                Output: {macDiag.outputResolution ?? 'Unavailable'} (scale{' '}
+                {macDiag.displayScaleFactor ?? 'n/a'}) · Transition:{' '}
+                {macDiag.activeTransition ?? 'None'}
+              </div>
+            </div>
+          </div>
+
+          <div className="text-[11px] text-zinc-400">
+            Renderer Errors: {macDiag.rendererErrors.length} · GPU Process Errors:{' '}
+            {macDiag.gpuErrors.length}
+          </div>
+
+          {macDiag.warnings.length > 0 && (
+            <div className="rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+              {macDiag.warnings.join(' · ')}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Development-Only Presentation Troubleshooting Mode */}
+      {troubleshooting && window.api.setTroubleshootingConfig && (
+        <div className="space-y-2.5 rounded-lg border border-amber-500/30 bg-zinc-950/70 p-3">
+          <div>
+            <div className="text-xs font-semibold text-amber-300">
+              PRESENTATION TROUBLESHOOTING (DEV ONLY)
+            </div>
+            <div className="text-[11px] text-zinc-400">
+              Controlled A/B testing for macOS flickering. Never alters production defaults.
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-[11px] text-zinc-200">
+            <label className="flex cursor-pointer items-center gap-2 rounded border border-zinc-800 bg-zinc-900/60 px-2.5 py-2">
+              <input
+                type="checkbox"
+                checked={troubleshooting.softwareRendering}
+                onChange={async (e) => {
+                  const next = await window.api.setTroubleshootingConfig?.({
+                    softwareRendering: e.target.checked
+                  })
+                  if (next) setTroubleshooting(next)
+                }}
+              />
+              <span>Software rendering (requires restart)</span>
+            </label>
+            <label className="flex items-center justify-between gap-2 rounded border border-zinc-800 bg-zinc-900/60 px-2.5 py-2">
+              <span>Fullscreen mode</span>
+              <select
+                value={troubleshooting.fullscreenStrategy}
+                onChange={async (e) => {
+                  const val = e.target.value === 'native' ? 'native' : 'borderless'
+                  const next = await window.api.setTroubleshootingConfig?.({
+                    fullscreenStrategy: val
+                  })
+                  if (next) setTroubleshooting(next)
+                }}
+                className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-200"
+              >
+                <option value="borderless">Borderless</option>
+                <option value="native">Native (simpleFullscreen)</option>
+              </select>
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 rounded border border-zinc-800 bg-zinc-900/60 px-2.5 py-2">
+              <input
+                type="checkbox"
+                checked={troubleshooting.transitionsEnabled}
+                onChange={async (e) => {
+                  const next = await window.api.setTroubleshootingConfig?.({
+                    transitionsEnabled: e.target.checked
+                  })
+                  if (next) setTroubleshooting(next)
+                }}
+              />
+              <span>Transitions enabled</span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 rounded border border-zinc-800 bg-zinc-900/60 px-2.5 py-2">
+              <input
+                type="checkbox"
+                checked={troubleshooting.videoBackgroundsEnabled}
+                onChange={async (e) => {
+                  const next = await window.api.setTroubleshootingConfig?.({
+                    videoBackgroundsEnabled: e.target.checked
+                  })
+                  if (next) setTroubleshooting(next)
+                }}
+              />
+              <span>Video backgrounds enabled</span>
+            </label>
+          </div>
+        </div>
+      )}
 
       {/* Development-Only Cross-Platform Compatibility Section */}
       {compat && (

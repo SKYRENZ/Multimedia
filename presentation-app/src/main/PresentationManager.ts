@@ -3,15 +3,25 @@ import { join } from 'path'
 import type { DisplayManager } from './DisplayManager'
 import { debugManager } from './DebugManager'
 import type {
+  DisplayBounds,
   DisplayInfo,
   OutputMode,
   PresentationActionResult,
+  PresentationFullscreenStrategy,
+  PresentationProcessErrorEntry,
   PresentationState,
+  PresentationWindowDiagnostics,
   Slide,
   StageDisplayState,
   StageDisplaySyncPayload
 } from '../shared/types'
 import { IPC_CHANNELS } from '../shared/ipc'
+
+const MAX_PROCESS_ERRORS = 40
+
+function rectsEqual(a: DisplayBounds, b: DisplayBounds): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+}
 
 /**
  * Manages the dedicated fullscreen presentation BrowserWindow,
@@ -24,6 +34,9 @@ export class PresentationManager {
   private revision = 0
   private nextSlide: Slide | null = null
   private currentReference: string | null = null
+  private fullscreenStrategy: PresentationFullscreenStrategy = 'borderless'
+  private rendererErrors: PresentationProcessErrorEntry[] = []
+  private gpuErrors: PresentationProcessErrorEntry[] = []
   private state: PresentationState = {
     isLive: false,
     displayId: null,
@@ -49,6 +62,91 @@ export class PresentationManager {
 
   public getState(): PresentationState {
     return { ...this.state }
+  }
+
+  public getFullscreenStrategy(): PresentationFullscreenStrategy {
+    return this.fullscreenStrategy
+  }
+
+  /**
+   * Switches macOS fullscreen strategy ('borderless' default vs dev-only 'native').
+   * If a live presentation window is open on macOS, repositions it cleanly without
+   * destroying the window or interrupting Live slide content.
+   */
+  public setFullscreenStrategy(strategy: PresentationFullscreenStrategy): void {
+    if (this.fullscreenStrategy === strategy) return
+    this.fullscreenStrategy = strategy
+    if (
+      process.platform === 'darwin' &&
+      this.presentationWindow &&
+      !this.presentationWindow.isDestroyed() &&
+      this.state.displayId !== null
+    ) {
+      const display = this.displayManager.getDisplayById(this.state.displayId)
+      if (display) {
+        this.positionWindowOnDisplay(this.presentationWindow, display, true)
+      }
+    }
+  }
+
+  public recordProcessError(entry: Omit<PresentationProcessErrorEntry, 'timestamp'>): void {
+    const full: PresentationProcessErrorEntry = {
+      timestamp: Date.now(),
+      ...entry
+    }
+    const target = entry.source === 'gpu' ? this.gpuErrors : this.rendererErrors
+    target.push(full)
+    if (target.length > MAX_PROCESS_ERRORS) {
+      target.splice(0, target.length - MAX_PROCESS_ERRORS)
+    }
+  }
+
+  public getProcessErrors(): {
+    rendererErrors: PresentationProcessErrorEntry[]
+    gpuErrors: PresentationProcessErrorEntry[]
+  } {
+    return {
+      rendererErrors: [...this.rendererErrors],
+      gpuErrors: [...this.gpuErrors]
+    }
+  }
+
+  public getWindowDiagnostics(): PresentationWindowDiagnostics {
+    const win = this.presentationWindow
+    if (!win || win.isDestroyed()) {
+      return {
+        exists: false,
+        visible: false,
+        isFullScreen: false,
+        isSimpleFullScreen: false,
+        isAlwaysOnTop: false,
+        bounds: null,
+        contentBounds: null,
+        strategy: this.fullscreenStrategy
+      }
+    }
+    return {
+      exists: true,
+      visible: win.isVisible(),
+      isFullScreen: win.isFullScreen(),
+      isSimpleFullScreen: process.platform === 'darwin' ? win.isSimpleFullScreen() : false,
+      isAlwaysOnTop: win.isAlwaysOnTop(),
+      bounds: { ...win.getBounds() },
+      contentBounds: { ...win.getContentBounds() },
+      strategy: this.fullscreenStrategy
+    }
+  }
+
+  public getActiveTransitionSummary(): string | null {
+    const slide =
+      this.state.outputMode === 'frozen'
+        ? (this.state.frozenSlide ?? this.state.activeSlide)
+        : this.state.activeSlide
+    if (!slide?.transition) return null
+    const { effect, durationMs, direction } = slide.transition
+    return effect === 'push' || effect === 'wipe'
+      ? `${effect} (${direction}, ${durationMs}ms)`
+      : `${effect} (${durationMs}ms)`
   }
 
   public getStageDisplayState(): StageDisplayState {
@@ -242,6 +340,23 @@ export class PresentationManager {
       win.webContents.send(IPC_CHANNELS.STAGE_DISPLAY_STATE_CHANGED, this.getStageDisplayState())
     })
 
+    win.webContents.on('render-process-gone', (_event, details) => {
+      this.recordProcessError({
+        source: 'renderer',
+        reason: details.reason,
+        exitCode: details.exitCode,
+        windowRole: 'presentation'
+      })
+      debugManager.record({
+        level: 'error',
+        source: 'PresentationManager',
+        functionName: 'createPresentationWindow',
+        operation: 'Presentation Renderer',
+        stage: 'render-process-gone',
+        message: `Presentation renderer exited (${details.reason}, code ${details.exitCode})`
+      })
+    })
+
     win.on('closed', () => {
       if (this.stageDisplayWindow === win) {
         this.stageDisplayWindow = null
@@ -312,6 +427,9 @@ export class PresentationManager {
   }
 
   private createPresentationWindow(display: DisplayInfo): void {
+    const isMac = process.platform === 'darwin'
+    const useMacBorderless = isMac && this.fullscreenStrategy === 'borderless'
+
     const win = new BrowserWindow({
       x: display.bounds.x,
       y: display.bounds.y,
@@ -325,8 +443,12 @@ export class PresentationManager {
       movable: false,
       minimizable: false,
       maximizable: false,
-      fullscreenable: true,
-      simpleFullscreen: process.platform === 'darwin',
+      // On macOS, borderless mode avoids AppKit fullscreen Space & simpleFullscreen
+      // transitions that can trigger WindowServer/CoreAnimation flicker on external TVs.
+      // Never set simpleFullscreen: true in the constructor with show: false.
+      fullscreenable: !useMacBorderless,
+      simpleFullscreen: false,
+      ...(isMac ? { hasShadow: false, enableLargerThanScreen: true } : {}),
       webPreferences: {
         preload: join(__dirname, '../preload/index.js'),
         nodeIntegration: false,
@@ -346,6 +468,23 @@ export class PresentationManager {
     win.webContents.on('did-finish-load', () => {
       if (win.isDestroyed()) return
       win.webContents.send(IPC_CHANNELS.PRESENTATION_STATE_CHANGED, this.getState())
+    })
+
+    win.webContents.on('render-process-gone', (_event, details) => {
+      this.recordProcessError({
+        source: 'renderer',
+        reason: details.reason,
+        exitCode: details.exitCode,
+        windowRole: 'presentation'
+      })
+      debugManager.record({
+        level: 'error',
+        source: 'PresentationManager',
+        functionName: 'createPresentationWindow',
+        operation: 'Presentation Renderer',
+        stage: 'render-process-gone',
+        message: `Presentation renderer exited (${details.reason}, code ${details.exitCode})`
+      })
     })
 
     win.on('closed', () => {
@@ -377,25 +516,51 @@ export class PresentationManager {
     }
   }
 
-  private positionWindowOnDisplay(win: BrowserWindow, display: DisplayInfo): void {
+  private positionWindowOnDisplay(
+    win: BrowserWindow,
+    display: DisplayInfo,
+    forceStrategySync = false
+  ): void {
     if (win.isDestroyed()) return
     const current = win.getBounds()
-    const sameBounds =
-      current.x === display.bounds.x &&
-      current.y === display.bounds.y &&
-      current.width === display.bounds.width &&
-      current.height === display.bounds.height
-
-    if (win.isFullScreen() && sameBounds) {
-      return
-    }
+    const sameBounds = rectsEqual(current, display.bounds)
 
     if (process.platform === 'darwin') {
-      if (win.isSimpleFullScreen()) {
+      const inSimpleFs = win.isSimpleFullScreen()
+      const inNativeFs = win.isFullScreen()
+
+      if (this.fullscreenStrategy === 'borderless') {
+        if (!forceStrategySync && sameBounds && !inSimpleFs && !inNativeFs) {
+          return
+        }
+        if (inSimpleFs) {
+          win.setSimpleFullScreen(false)
+        }
+        if (inNativeFs) {
+          win.setFullScreen(false)
+        }
+        win.setBounds(display.bounds)
+        win.setAlwaysOnTop(true, 'screen-saver')
+        win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+        return
+      }
+
+      // Optional dev-only 'native' (simpleFullscreen) mode on macOS:
+      // guard with isSimpleFullScreen() so we never exit and re-enter redundantly.
+      if (!forceStrategySync && inSimpleFs && sameBounds) {
+        return
+      }
+      win.setAlwaysOnTop(false)
+      if (inSimpleFs) {
         win.setSimpleFullScreen(false)
       }
       win.setBounds(display.bounds)
       win.setSimpleFullScreen(true)
+      return
+    }
+
+    // Windows / Linux: preserve existing fullscreen behavior exactly.
+    if (win.isFullScreen() && sameBounds) {
       return
     }
 
@@ -447,7 +612,10 @@ export class PresentationManager {
     }
 
     if (this.presentationWindow && !this.presentationWindow.isDestroyed()) {
-      this.positionWindowOnDisplay(this.presentationWindow, activeDisplay)
+      const current = this.presentationWindow.getBounds()
+      if (!rectsEqual(current, activeDisplay.bounds)) {
+        this.positionWindowOnDisplay(this.presentationWindow, activeDisplay)
+      }
     }
   }
 

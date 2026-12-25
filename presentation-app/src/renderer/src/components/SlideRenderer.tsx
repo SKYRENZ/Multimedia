@@ -20,6 +20,8 @@ interface SlideRendererProps {
    * the exact output scale on their very first frame with zero unscaled flash.
    */
   scale?: number
+  /** Dev-only troubleshooting override: skips mounting <video> backgrounds when true. */
+  disableVideo?: boolean
   onScaleChange?: (scale: number) => void
   onOverflowChange?: (isOverflowing: boolean) => void
   onImageErrorChange?: (hasError: boolean) => void
@@ -83,6 +85,7 @@ export function SlideRenderer({
   editingElementId = null,
   className = '',
   scale: externalScale,
+  disableVideo = false,
   onScaleChange,
   onOverflowChange,
   onImageErrorChange
@@ -154,7 +157,7 @@ export function SlideRenderer({
       ? `stage-media://${mode === 'thumbnail' ? 'thumb' : 'asset'}/${mediaAssetId}`
       : null)
   const videoSrc =
-    bgType === 'video' && mediaAssetId && mode !== 'thumbnail'
+    bgType === 'video' && mediaAssetId && mode !== 'thumbnail' && !disableVideo
       ? `stage-media://asset/${mediaAssetId}`
       : null
   const activeMediaSrc = imageSrc ?? videoSrc
@@ -217,7 +220,7 @@ export function SlideRenderer({
           top: '50%',
           width: `${LOGICAL_SLIDE_WIDTH}px`,
           height: `${LOGICAL_SLIDE_HEIGHT}px`,
-          transform: `translate(-50%, -50%) scale(${effectiveScale ?? 1})`,
+          transform: `translate3d(-50%, -50%, 0) scale(${effectiveScale ?? 1})`,
           transformOrigin: 'center center',
           visibility: effectiveScale === null ? 'hidden' : 'visible',
           backgroundColor: renderBackground ? background.color : 'transparent'

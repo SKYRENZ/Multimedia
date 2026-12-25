@@ -19,6 +19,7 @@ import type {
   OutputMode,
   PptxImportProgress,
   PresentationState,
+  PresentationTroubleshootingConfig,
   SavePresentationInput,
   Slide,
   SlideStyle,
@@ -306,9 +307,29 @@ const api: PresentationApi = {
         runLocalPreflight: () => ipcRenderer.invoke(IPC_CHANNELS.COMPAT_RUN_PREFLIGHT),
         validateDependencies: () => ipcRenderer.invoke(IPC_CHANNELS.COMPAT_VALIDATE_DEPS),
         repairDependencyLockfile: () => ipcRenderer.invoke(IPC_CHANNELS.COMPAT_REPAIR_LOCKFILE),
-        openCiResults: () => ipcRenderer.invoke(IPC_CHANNELS.COMPAT_OPEN_CI_RESULTS)
+        openCiResults: () => ipcRenderer.invoke(IPC_CHANNELS.COMPAT_OPEN_CI_RESULTS),
+        getTroubleshootingConfig: () => ipcRenderer.invoke(IPC_CHANNELS.TROUBLESHOOTING_GET_CONFIG),
+        setTroubleshootingConfig: (patch: Partial<PresentationTroubleshootingConfig>) =>
+          ipcRenderer.invoke(IPC_CHANNELS.TROUBLESHOOTING_SET_CONFIG, patch),
+        onTroubleshootingConfigChanged: (
+          callback: (config: PresentationTroubleshootingConfig) => void
+        ) => {
+          const listener = (
+            _event: IpcRendererEvent,
+            config: PresentationTroubleshootingConfig
+          ): void => {
+            callback(config)
+          }
+          ipcRenderer.on(IPC_CHANNELS.TROUBLESHOOTING_CONFIG_CHANGED, listener)
+          return () => {
+            ipcRenderer.removeListener(IPC_CHANNELS.TROUBLESHOOTING_CONFIG_CHANGED, listener)
+          }
+        }
       }
     : {}),
+
+  getMacOSPresentationDiagnostics: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.MACOS_PRESENTATION_DIAGNOSTICS_GET),
 
   getDiagnosticSnapshot: () => ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_GET_SNAPSHOT),
 

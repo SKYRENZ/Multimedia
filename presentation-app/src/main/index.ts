@@ -1,5 +1,6 @@
 import { app, shell, BrowserWindow, ipcMain, nativeImage } from 'electron'
-import { mkdirSync, unlinkSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'fs'
+import { release as osRelease } from 'os'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -27,11 +28,13 @@ import { IPC_CHANNELS } from '../shared/ipc'
 import type {
   AppSettings,
   LibraryImportMode,
+  MacOSPresentationDiagnostics,
   MediaAssetPatch,
   ModuleWindowAction,
   ModuleWindowId,
   OptionalDependencyId,
   OutputMode,
+  PresentationTroubleshootingConfig,
   SavePresentationInput,
   Slide,
   SlideStyle,
@@ -67,9 +70,67 @@ function configureSessionDataPath(): void {
 
 configureSessionDataPath()
 
+const DEFAULT_TROUBLESHOOTING_CONFIG: PresentationTroubleshootingConfig = {
+  softwareRendering: false,
+  fullscreenStrategy: 'borderless',
+  transitionsEnabled: true,
+  videoBackgroundsEnabled: true
+}
+
+function getDevTroubleshootingPath(): string {
+  return join(app.getPath('userData'), 'dev-troubleshooting.json')
+}
+
+function loadDevTroubleshootingConfig(): PresentationTroubleshootingConfig {
+  if (app.isPackaged) {
+    return { ...DEFAULT_TROUBLESHOOTING_CONFIG }
+  }
+  const envSoftware = process.env['SELAH_FORCE_SOFTWARE_RENDERING'] === '1'
+  try {
+    const filePath = getDevTroubleshootingPath()
+    if (existsSync(filePath)) {
+      const parsed = JSON.parse(
+        readFileSync(filePath, 'utf-8')
+      ) as Partial<PresentationTroubleshootingConfig>
+      return {
+        softwareRendering: envSoftware || parsed.softwareRendering === true,
+        fullscreenStrategy: parsed.fullscreenStrategy === 'native' ? 'native' : 'borderless',
+        transitionsEnabled: parsed.transitionsEnabled !== false,
+        videoBackgroundsEnabled: parsed.videoBackgroundsEnabled !== false
+      }
+    }
+  } catch {
+    // Ignore malformed dev troubleshooting file
+  }
+  return {
+    ...DEFAULT_TROUBLESHOOTING_CONFIG,
+    softwareRendering: envSoftware
+  }
+}
+
+function saveDevTroubleshootingConfig(config: PresentationTroubleshootingConfig): void {
+  if (app.isPackaged) return
+  try {
+    mkdirSync(app.getPath('userData'), { recursive: true })
+    writeFileSync(getDevTroubleshootingPath(), JSON.stringify(config, null, 2), 'utf-8')
+  } catch {
+    // Non-fatal in dev mode
+  }
+}
+
+// Startup-only GPU fallback: only active in development builds when explicitly enabled.
+// Never permanently disables hardware acceleration in production.
+let troubleshootingConfig: PresentationTroubleshootingConfig = loadDevTroubleshootingConfig()
+const softwareRenderingRequested = !app.isPackaged && troubleshootingConfig.softwareRendering
+if (softwareRenderingRequested) {
+  app.disableHardwareAcceleration()
+  app.commandLine.appendSwitch('disable-gpu-compositing')
+}
+
 let mainWindow: BrowserWindow | null = null
 const displayManager = new DisplayManager()
 const presentationManager = new PresentationManager(displayManager, () => mainWindow)
+presentationManager.setFullscreenStrategy(troubleshootingConfig.fullscreenStrategy)
 const mediaManager = new MediaManager()
 const mediaTransferManager = new MediaTransferManager(mediaManager)
 const songManager = new SongManager()
@@ -609,7 +670,151 @@ function registerIpcHandlers(): void {
     ipcMain.handle(IPC_CHANNELS.COMPAT_OPEN_CI_RESULTS, () => {
       return compatibilityManager.openCiResults()
     })
+    ipcMain.handle(IPC_CHANNELS.TROUBLESHOOTING_GET_CONFIG, () => {
+      return { ...troubleshootingConfig }
+    })
+    ipcMain.handle(
+      IPC_CHANNELS.TROUBLESHOOTING_SET_CONFIG,
+      (_event, patch: Partial<PresentationTroubleshootingConfig>) => {
+        troubleshootingConfig = {
+          ...troubleshootingConfig,
+          ...patch,
+          fullscreenStrategy:
+            patch.fullscreenStrategy === 'native'
+              ? 'native'
+              : patch.fullscreenStrategy === 'borderless'
+                ? 'borderless'
+                : troubleshootingConfig.fullscreenStrategy
+        }
+        saveDevTroubleshootingConfig(troubleshootingConfig)
+        presentationManager.setFullscreenStrategy(troubleshootingConfig.fullscreenStrategy)
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) {
+            win.webContents.send(IPC_CHANNELS.TROUBLESHOOTING_CONFIG_CHANGED, {
+              ...troubleshootingConfig
+            })
+          }
+        }
+        return { ...troubleshootingConfig }
+      }
+    )
   }
+
+  ipcMain.handle(
+    IPC_CHANNELS.MACOS_PRESENTATION_DIAGNOSTICS_GET,
+    async (): Promise<MacOSPresentationDiagnostics> => {
+      const warnings: string[] = []
+      let gpuFeatureStatus: Record<string, string> | null = null
+      let gpuInfoSummary: string | null = null
+
+      try {
+        const status = app.getGPUFeatureStatus()
+        gpuFeatureStatus = Object.fromEntries(
+          Object.entries(status).map(([k, v]) => [k, String(v)])
+        )
+      } catch (err) {
+        warnings.push(
+          `GPU feature status unavailable: ${err instanceof Error ? err.message : String(err)}`
+        )
+      }
+
+      try {
+        const info = (await app.getGPUInfo('complete')) as {
+          gpuDevice?: Array<{
+            active?: boolean
+            vendorId?: number
+            deviceId?: number
+            driverVendor?: string
+            driverVersion?: string
+          }>
+          auxAttributes?: {
+            glRenderer?: string
+            glVendor?: string
+            glVersion?: string
+            hardwareAccelerated?: boolean
+          }
+        }
+        const parts: string[] = []
+        if (info.auxAttributes?.glVendor) parts.push(`Vendor: ${info.auxAttributes.glVendor}`)
+        if (info.auxAttributes?.glRenderer) parts.push(`Renderer: ${info.auxAttributes.glRenderer}`)
+        if (info.auxAttributes?.glVersion) parts.push(`GL: ${info.auxAttributes.glVersion}`)
+        if (Array.isArray(info.gpuDevice) && info.gpuDevice.length > 0) {
+          const active = info.gpuDevice.find((d) => d.active) ?? info.gpuDevice[0]
+          if (active.driverVendor || active.driverVersion) {
+            parts.push(
+              `Driver: ${[active.driverVendor, active.driverVersion].filter(Boolean).join(' ')}`
+            )
+          }
+        }
+        gpuInfoSummary = parts.length > 0 ? parts.join(' | ') : null
+        if (!gpuInfoSummary) {
+          warnings.push('Detailed GPU renderer/driver strings were not reported by Chromium.')
+        }
+      } catch (err) {
+        warnings.push(`GPU info unavailable: ${err instanceof Error ? err.message : String(err)}`)
+      }
+
+      const displays = displayManager.getDisplays()
+      const presState = presentationManager.getState()
+      const activeDisplay =
+        presState.displayId !== null
+          ? (displays.find((d) => d.id === presState.displayId) ?? null)
+          : (displays.find((d) => !d.isPrimary) ?? displays[0] ?? null)
+      const windowDiag = presentationManager.getWindowDiagnostics()
+      const { rendererErrors, gpuErrors } = presentationManager.getProcessErrors()
+
+      let macOSVersion: string | null = null
+      if (process.platform === 'darwin') {
+        try {
+          macOSVersion = process.getSystemVersion()
+        } catch {
+          warnings.push('Unable to query macOS system version.')
+        }
+      }
+
+      let isRosetta: boolean | null = null
+      if (process.platform === 'darwin') {
+        try {
+          const translated = (app as unknown as { runningUnderARM64Translation?: boolean })
+            .runningUnderARM64Translation
+          isRosetta = typeof translated === 'boolean' ? translated : null
+        } catch {
+          isRosetta = null
+        }
+      }
+
+      const hwDisabled =
+        softwareRenderingRequested ||
+        gpuFeatureStatus?.gpu_compositing === 'disabled_software' ||
+        gpuFeatureStatus?.gpu_compositing === 'disabled_off'
+
+      return {
+        generatedAt: Date.now(),
+        platform: process.platform,
+        osRelease: osRelease(),
+        macOSVersion,
+        arch: process.arch,
+        electronVersion: process.versions.electron,
+        chromiumVersion: process.versions.chrome,
+        isPackaged: app.isPackaged,
+        isRosetta,
+        hardwareAccelerationEnabled: !hwDisabled,
+        softwareRenderingRequested,
+        gpuFeatureStatus,
+        gpuInfoSummary,
+        displays,
+        presentationWindow: windowDiag,
+        activeTransition: presentationManager.getActiveTransitionSummary(),
+        outputResolution: activeDisplay
+          ? `${activeDisplay.bounds.width}x${activeDisplay.bounds.height}`
+          : null,
+        displayScaleFactor: activeDisplay?.scaleFactor ?? null,
+        rendererErrors,
+        gpuErrors,
+        warnings
+      }
+    }
+  )
 
   ipcMain.handle(IPC_CHANNELS.DIAGNOSTICS_GET_SNAPSHOT, () => {
     return diagnosticsManager.getSnapshot()
@@ -693,6 +898,25 @@ function registerIpcHandlers(): void {
     }
   })
 }
+
+app.on('child-process-gone', (_event, details) => {
+  if (details.type === 'GPU') {
+    presentationManager.recordProcessError({
+      source: 'gpu',
+      reason: details.reason,
+      exitCode: details.exitCode,
+      windowRole: details.type
+    })
+    debugManager.record({
+      level: 'error',
+      source: 'Main',
+      functionName: 'child-process-gone',
+      operation: 'GPU Process',
+      stage: details.reason,
+      message: `GPU process gone (${details.reason}, code ${details.exitCode})`
+    })
+  }
+})
 
 app.whenReady().then(async () => {
   electronApp.setAppUserModelId('com.selah.app')

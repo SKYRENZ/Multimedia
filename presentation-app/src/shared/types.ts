@@ -1214,3 +1214,63 @@ export interface BackupRestoreResult {
   errors: string[]
   error: string | null
 }
+
+/**
+ * macOS / presentation display troubleshooting & diagnostics types.
+ * Production defaults are never changed automatically by troubleshooting state.
+ */
+export type PresentationFullscreenStrategy = 'borderless' | 'native'
+
+export interface PresentationTroubleshootingConfig {
+  /** Dev-only startup flag: requires app restart to take effect before app.whenReady(). */
+  softwareRendering: boolean
+  /** macOS window presentation strategy: 'borderless' (default) vs 'native' (simpleFullscreen). */
+  fullscreenStrategy: PresentationFullscreenStrategy
+  /** When false, PresentationOutput disables CSS slide transition animations. */
+  transitionsEnabled: boolean
+  /** When false, PresentationOutput skips mounting <video> backgrounds (static fallback). */
+  videoBackgroundsEnabled: boolean
+}
+
+export interface PresentationProcessErrorEntry {
+  timestamp: number
+  source: 'gpu' | 'renderer'
+  reason: string
+  exitCode?: number
+  windowRole?: string
+}
+
+export interface PresentationWindowDiagnostics {
+  exists: boolean
+  visible: boolean
+  isFullScreen: boolean
+  isSimpleFullScreen: boolean
+  isAlwaysOnTop: boolean
+  bounds: DisplayBounds | null
+  contentBounds: DisplayBounds | null
+  strategy: PresentationFullscreenStrategy
+}
+
+export interface MacOSPresentationDiagnostics {
+  generatedAt: number
+  platform: string
+  osRelease: string
+  macOSVersion: string | null
+  arch: string
+  electronVersion: string
+  chromiumVersion: string
+  isPackaged: boolean
+  isRosetta: boolean | null
+  hardwareAccelerationEnabled: boolean
+  softwareRenderingRequested: boolean
+  gpuFeatureStatus: Record<string, string> | null
+  gpuInfoSummary: string | null
+  displays: DisplayInfo[]
+  presentationWindow: PresentationWindowDiagnostics
+  activeTransition: string | null
+  outputResolution: string | null
+  displayScaleFactor: number | null
+  rendererErrors: PresentationProcessErrorEntry[]
+  gpuErrors: PresentationProcessErrorEntry[]
+  warnings: string[]
+}
