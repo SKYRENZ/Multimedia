@@ -34,6 +34,7 @@ import type {
   LibraryImportResult,
   LibraryTransferProgress,
   LoadSavedPresentationResult,
+  MacOSPresentationDiagnostics,
   MainDebugSnapshot,
   MediaAssetPatch,
   MediaCatalogResult,
@@ -52,6 +53,7 @@ import type {
   PresentationLibraryActionResult,
   PresentationLibrarySnapshot,
   PresentationState,
+  PresentationTroubleshootingConfig,
   SavePresentationInput,
   SaveSongResult,
   Slide,
@@ -186,7 +188,11 @@ export const IPC_CHANNELS = {
   COMPAT_RUN_PREFLIGHT: 'compat:run-preflight',
   COMPAT_VALIDATE_DEPS: 'compat:validate-deps',
   COMPAT_REPAIR_LOCKFILE: 'compat:repair-lockfile',
-  COMPAT_OPEN_CI_RESULTS: 'compat:open-ci-results'
+  COMPAT_OPEN_CI_RESULTS: 'compat:open-ci-results',
+  MACOS_PRESENTATION_DIAGNOSTICS_GET: 'macos-pres-diag:get',
+  TROUBLESHOOTING_GET_CONFIG: 'troubleshooting:get-config',
+  TROUBLESHOOTING_SET_CONFIG: 'troubleshooting:set-config',
+  TROUBLESHOOTING_CONFIG_CHANGED: 'troubleshooting:config-changed'
 } as const
 
 export interface PresentationApi {
@@ -341,4 +347,12 @@ export interface PresentationApi {
   validateDependencies?: () => Promise<DevCompatibilitySnapshot>
   repairDependencyLockfile?: () => Promise<DevCompatibilitySnapshot>
   openCiResults?: () => Promise<void>
+  getMacOSPresentationDiagnostics: () => Promise<MacOSPresentationDiagnostics>
+  getTroubleshootingConfig?: () => Promise<PresentationTroubleshootingConfig>
+  setTroubleshootingConfig?: (
+    patch: Partial<PresentationTroubleshootingConfig>
+  ) => Promise<PresentationTroubleshootingConfig>
+  onTroubleshootingConfigChanged?: (
+    callback: (config: PresentationTroubleshootingConfig) => void
+  ) => () => void
 }

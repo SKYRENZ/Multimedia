@@ -484,14 +484,17 @@ export class DiagnosticsManager {
 
     this.closeExternalDisplayTest()
 
+    const isMac = process.platform === 'darwin'
     const win = new BrowserWindow({
       x: display.bounds.x,
       y: display.bounds.y,
       width: display.bounds.width,
       height: display.bounds.height,
       frame: false,
-      fullscreen: process.platform !== 'darwin',
-      simpleFullscreen: process.platform === 'darwin',
+      fullscreen: !isMac,
+      simpleFullscreen: false,
+      fullscreenable: !isMac,
+      ...(isMac ? { hasShadow: false, enableLargerThanScreen: true } : {}),
       alwaysOnTop: true,
       skipTaskbar: true,
       backgroundColor: '#000000',
@@ -500,6 +503,11 @@ export class DiagnosticsManager {
         contextIsolation: true
       }
     })
+    if (isMac) {
+      win.setBounds(display.bounds)
+      win.setAlwaysOnTop(true, 'screen-saver')
+      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    }
     this.displayTestWindow = win
     win.on('closed', () => {
       if (this.displayTestWindow === win) {
