@@ -1,11 +1,15 @@
-import { memo, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { MediaAsset, MediaCollection, Slide } from '@shared/types'
 import { useMediaStore } from '../store/mediaStore'
 import { useSlideStore } from '../store/slideStore'
 import { MediaTransferModal } from './MediaTransferModal'
+import { BulkImageImportModal } from './BulkImageImportModal'
 
-type LibraryFilter = 'all' | 'image' | 'video' | 'favorites' | 'unused' | `col:${string}`
+type LibraryFilter =
+  'all' | 'image' | 'video' | 'favorites' | 'unused' | 'unfiled' | `col:${string}`
 type SortBy = 'date' | 'name' | 'size' | 'type'
+const MEDIA_ASSET_DRAG_TYPE = 'application/x-selah-library-asset-id'
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -24,16 +28,20 @@ function formatDuration(seconds: number | null): string {
 interface MediaCardProps {
   asset: MediaAsset
   isSelected: boolean
+  isMultiSelected: boolean
   usageCount: number
-  onSelect: (id: string) => void
+  onSelect: (e: React.MouseEvent, id: string) => void
+  onContextMenu: (e: React.MouseEvent, id: string) => void
   onToggleFavorite: (asset: MediaAsset) => void
 }
 
 const MediaCard = memo(function MediaCard({
   asset,
   isSelected,
+  isMultiSelected,
   usageCount,
   onSelect,
+  onContextMenu,
   onToggleFavorite
 }: MediaCardProps): React.JSX.Element {
   const [thumbFailed, setThumbFailed] = useState(false)
@@ -41,15 +49,25 @@ const MediaCard = memo(function MediaCard({
 
   return (
     <div
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.setData(MEDIA_ASSET_DRAG_TYPE, asset.id)
+        e.dataTransfer.effectAllowed = 'move'
+      }}
+      onContextMenu={(e) => onContextMenu(e, asset.id)}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       className={`group relative overflow-hidden rounded-md border bg-zinc-900/60 transition-colors ${
-        isSelected ? 'border-sky-500 ring-1 ring-sky-500' : 'border-zinc-800 hover:border-zinc-700'
+        isSelected
+          ? isMultiSelected
+            ? 'border-sky-400 bg-sky-500/10 ring-2 ring-sky-500/70'
+            : 'border-sky-500 ring-1 ring-sky-500'
+          : 'border-zinc-800 hover:border-zinc-700'
       }`}
     >
       <button
         type="button"
-        onClick={() => onSelect(asset.id)}
+        onClick={(e) => onSelect(e, asset.id)}
         className="block w-full cursor-pointer text-left"
       >
         <div className="relative aspect-video w-full overflow-hidden bg-zinc-950">
@@ -160,6 +178,22 @@ export function MediaLibraryView({
   const slides = useSlideStore((s) => s.slides)
 
   const [transferModalTab, setTransferModalTab] = useState<'export' | 'import' | null>(null)
+  const [bulkModalState, setBulkModalState] = useState<{
+    assets: MediaAsset[]
+    warnings: string[]
+    skippedCount: number
+  } | null>(null)
+  const [multiSelectMode, setMultiSelectMode] = useState(false)
+  const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([])
+  const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null)
+  const [bulkDeleteIds, setBulkDeleteIds] = useState<string[] | null>(null)
+  const [bulkNotice, setBulkNotice] = useState<string | null>(null)
+  const [contextMenu, setContextMenu] = useState<{
+    assetId: string
+    targetIds: string[]
+    x: number
+    y: number
+  } | null>(null)
 
   const [filter, setFilter] = useState<LibraryFilter>('all')
   const [sortBy, setSortBy] = useState<SortBy>('date')
@@ -171,6 +205,7 @@ export function MediaLibraryView({
   const [tagInput, setTagInput] = useState('')
   const [displayNameDraft, setDisplayNameDraft] = useState<string | null>(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const videoPreviewRef = useRef<HTMLVideoElement | null>(null)
 
@@ -229,6 +264,9 @@ export function MediaLibraryView({
       if (filter === 'unused' && ((usageMap.get(asset.id) ?? 0) > 0 || liveAssetId === asset.id)) {
         return false
       }
+      if (filter === 'unfiled' && asset.collectionIds.length > 0) {
+        return false
+      }
       if (filter.startsWith('col:')) {
         const colId = filter.slice(4)
         if (!asset.collectionIds.includes(colId)) return false
@@ -270,14 +308,144 @@ export function MediaLibraryView({
     [assets, selectedAssetId]
   )
 
-  const handleSelectAsset = (id: string): void => {
+  const handleSelectAsset = (e: React.MouseEvent, id: string): void => {
     if (videoPreviewRef.current) {
       videoPreviewRef.current.pause()
     }
-    setSelectedAssetId(id)
     setDisplayNameDraft(null)
     setConfirmDeleteId(null)
     setPreviewError(null)
+    setSelectedAssetId(id)
+
+    if (e.shiftKey && selectionAnchorId) {
+      const anchorIdx = filteredAssets.findIndex((a) => a.id === selectionAnchorId)
+      const targetIdx = filteredAssets.findIndex((a) => a.id === id)
+      if (anchorIdx >= 0 && targetIdx >= 0) {
+        const start = Math.min(anchorIdx, targetIdx)
+        const end = Math.max(anchorIdx, targetIdx)
+        const rangeIds = filteredAssets.slice(start, end + 1).map((a) => a.id)
+        setMultiSelectedIds(rangeIds)
+        return
+      }
+    }
+
+    if (e.ctrlKey || e.metaKey || multiSelectMode) {
+      setMultiSelectedIds((prev) =>
+        prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+      )
+      setSelectionAnchorId(id)
+      return
+    }
+
+    setMultiSelectedIds([id])
+    setSelectionAnchorId(id)
+  }
+
+  const handleCardContextMenu = (e: React.MouseEvent, id: string): void => {
+    e.preventDefault()
+    const targetIds = multiSelectedIds.includes(id) ? multiSelectedIds : [id]
+    if (!multiSelectedIds.includes(id)) {
+      setSelectedAssetId(id)
+      setMultiSelectedIds([id])
+      setSelectionAnchorId(id)
+    }
+    const x = Math.min(e.clientX, Math.max(8, window.innerWidth - 220))
+    const y = Math.min(e.clientY, Math.max(8, window.innerHeight - 260))
+    setContextMenu({ assetId: id, targetIds, x, y })
+  }
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault()
+        setMultiSelectedIds(filteredAssets.map((a) => a.id))
+        if (filteredAssets[0]) {
+          setSelectedAssetId(filteredAssets[0].id)
+          setSelectionAnchorId(filteredAssets[0].id)
+        }
+      } else if (e.key === 'Escape') {
+        setContextMenu(null)
+        if (multiSelectedIds.length > 1) {
+          setMultiSelectedIds(selectedAssetId ? [selectedAssetId] : [])
+        }
+      }
+    }
+    const onMouseDown = (): void => setContextMenu(null)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('mousedown', onMouseDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('mousedown', onMouseDown)
+    }
+  }, [filteredAssets, multiSelectedIds.length, selectedAssetId])
+
+  const selectedAssetsList = useMemo(
+    () => assets.filter((a) => multiSelectedIds.includes(a.id)),
+    [assets, multiSelectedIds]
+  )
+  const selectedImageAssets = useMemo(
+    () => selectedAssetsList.filter((a) => a.kind === 'image'),
+    [selectedAssetsList]
+  )
+
+  const handleBulkMoveToFolder = async (targetFolderId: string | null): Promise<void> => {
+    for (const asset of selectedAssetsList) {
+      const nextIds =
+        targetFolderId === null ? [] : Array.from(new Set([...asset.collectionIds, targetFolderId]))
+      await updateAsset(asset.id, { collectionIds: nextIds })
+    }
+    const label =
+      targetFolderId === null
+        ? 'Unfiled'
+        : (collections.find((c) => c.id === targetFolderId)?.name ?? 'folder')
+    setBulkNotice(`Moved ${selectedAssetsList.length} item(s) to "${label}".`)
+  }
+
+  const handleBulkFavorite = async (isFavorite: boolean): Promise<void> => {
+    for (const asset of selectedAssetsList) {
+      if (asset.isFavorite !== isFavorite) {
+        await updateAsset(asset.id, { isFavorite })
+      }
+    }
+    setBulkNotice(
+      `${isFavorite ? 'Added' : 'Removed'} ${selectedAssetsList.length} item(s) ${isFavorite ? 'to' : 'from'} Favorites.`
+    )
+  }
+
+  const handleConfirmBulkDelete = async (): Promise<void> => {
+    if (!bulkDeleteIds || bulkDeleteIds.length === 0) {
+      setBulkDeleteIds(null)
+      return
+    }
+    const ids = [...bulkDeleteIds]
+    setBulkDeleteIds(null)
+    const referencedIds = Array.from(usageMap.keys())
+    let deletedCount = 0
+    let blockedCount = 0
+    for (const id of ids) {
+      const ok = await deleteAsset(id, referencedIds)
+      if (ok) deletedCount += 1
+      else blockedCount += 1
+    }
+    setMultiSelectedIds([])
+    setSelectedAssetId(null)
+    if (blockedCount > 0) {
+      setBulkNotice(
+        `Deleted ${deletedCount} item(s). ${blockedCount} item(s) were skipped because they are referenced by slides or live output.`
+      )
+    } else {
+      setBulkNotice(`Deleted ${deletedCount} item(s).`)
+    }
   }
 
   const activeCollectionId = filter.startsWith('col:') ? filter.slice(4) : null
@@ -342,6 +510,11 @@ export function MediaLibraryView({
                   count: assets.filter(
                     (a) => (usageMap.get(a.id) ?? 0) === 0 && liveAssetId !== a.id
                   ).length
+                },
+                {
+                  id: 'unfiled',
+                  label: 'Unfiled',
+                  count: assets.filter((a) => a.collectionIds.length === 0).length
                 }
               ] as { id: LibraryFilter; label: string; count: number }[]
             ).map((item) => (
@@ -363,7 +536,7 @@ export function MediaLibraryView({
 
           <div className="space-y-2 border-t border-zinc-800 pt-3">
             <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-              Collections
+              Folders
             </div>
 
             <form onSubmit={(e) => void handleCreateCollection(e)} className="flex gap-1">
@@ -371,7 +544,7 @@ export function MediaLibraryView({
                 type="text"
                 value={newCollectionName}
                 onChange={(e) => setNewCollectionName(e.target.value)}
-                placeholder="New collection..."
+                placeholder="New folder..."
                 className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-sky-500 focus:outline-none"
               />
               <button
@@ -387,6 +560,7 @@ export function MediaLibraryView({
                 const colFilter: LibraryFilter = `col:${col.id}`
                 const count = assets.filter((a) => a.collectionIds.includes(col.id)).length
                 const isActive = filter === colFilter
+                const isDropTarget = dragOverFolderId === col.id
 
                 if (renamingCollectionId === col.id) {
                   return (
@@ -413,18 +587,42 @@ export function MediaLibraryView({
                 return (
                   <div
                     key={col.id}
+                    onDragOver={(e) => {
+                      if (!e.dataTransfer.types.includes(MEDIA_ASSET_DRAG_TYPE)) return
+                      e.preventDefault()
+                      e.dataTransfer.dropEffect = 'move'
+                      if (dragOverFolderId !== col.id) setDragOverFolderId(col.id)
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverFolderId === col.id) setDragOverFolderId(null)
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      setDragOverFolderId(null)
+                      const assetId = e.dataTransfer.getData(MEDIA_ASSET_DRAG_TYPE)
+                      const asset = assets.find((a) => a.id === assetId)
+                      if (!asset) return
+                      if (!asset.collectionIds.includes(col.id)) {
+                        void updateAsset(asset.id, {
+                          collectionIds: [...asset.collectionIds, col.id]
+                        })
+                      }
+                    }}
                     className={`group flex items-center justify-between rounded-md px-2 py-1.5 text-xs ${
-                      isActive
-                        ? 'bg-sky-600 font-semibold text-white'
-                        : 'text-zinc-300 hover:bg-zinc-800'
+                      isDropTarget
+                        ? 'bg-sky-500/25 ring-1 ring-sky-400 text-sky-100'
+                        : isActive
+                          ? 'bg-sky-600 font-semibold text-white'
+                          : 'text-zinc-300 hover:bg-zinc-800'
                     }`}
                   >
                     <button
                       type="button"
                       onClick={() => setFilter(colFilter)}
-                      className="min-w-0 flex-1 cursor-pointer truncate text-left"
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 truncate text-left"
                     >
-                      {col.name}
+                      <span className="shrink-0 opacity-80">📁</span>
+                      <span className="truncate">{col.name}</span>
                     </button>
                     <div className="flex items-center gap-1">
                       <span className="text-[10px] opacity-75">{count}</span>
@@ -434,7 +632,7 @@ export function MediaLibraryView({
                           setRenamingCollectionId(col.id)
                           setRenameDraft(col.name)
                         }}
-                        title="Rename collection"
+                        title="Rename folder"
                         className="cursor-pointer rounded px-1 text-[10px] opacity-0 group-hover:opacity-100 hover:bg-zinc-700"
                       >
                         ✎
@@ -445,7 +643,7 @@ export function MediaLibraryView({
                           if (isActive) setFilter('all')
                           void deleteCollection(col.id)
                         }}
-                        title="Delete collection (keeps media files)"
+                        title="Delete folder (keeps media files in All Media / Unfiled)"
                         className="cursor-pointer rounded px-1 text-[11px] opacity-0 group-hover:opacity-100 hover:text-rose-400"
                       >
                         ×
@@ -553,18 +751,66 @@ export function MediaLibraryView({
             </select>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void importMedia(activeCollectionId)}
-            disabled={isImporting}
-            className="cursor-pointer rounded-md bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {isImporting
-              ? 'Importing...'
-              : activeCollectionId
-                ? '+ Import to Collection'
-                : '+ Import Media'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setMultiSelectMode((prev) => !prev)
+                setMultiSelectedIds([])
+              }}
+              className={`cursor-pointer rounded-md border px-2.5 py-1.5 text-xs font-medium ${
+                multiSelectMode
+                  ? 'border-sky-500 bg-sky-500/20 text-sky-200'
+                  : 'border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700'
+              }`}
+            >
+              {multiSelectMode ? 'Cancel Select' : 'Select Images'}
+            </button>
+            {multiSelectMode && multiSelectedIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const chosen = assets.filter(
+                    (a) => a.kind === 'image' && multiSelectedIds.includes(a.id)
+                  )
+                  if (chosen.length > 0) {
+                    setBulkModalState({ assets: chosen, warnings: [], skippedCount: 0 })
+                  }
+                }}
+                className="cursor-pointer rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+              >
+                Create Slides ({multiSelectedIds.length})
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await importMedia(activeCollectionId)
+                if (!res || res.canceled) return
+                const candidates = [
+                  ...res.importedAssets,
+                  ...res.skippedAssets
+                    .map((s) => res.catalog.assets.find((a) => a.id === s.existingAssetId))
+                    .filter((a): a is MediaAsset => Boolean(a))
+                ].filter((a) => a.kind === 'image')
+                if (candidates.length > 1) {
+                  setBulkModalState({
+                    assets: candidates,
+                    warnings: res.errors,
+                    skippedCount: res.skippedAssets.length
+                  })
+                }
+              }}
+              disabled={isImporting}
+              className="cursor-pointer rounded-md bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isImporting
+                ? 'Importing...'
+                : activeCollectionId
+                  ? '+ Import to Folder'
+                  : '+ Import Media'}
+            </button>
+          </div>
         </div>
 
         {notice && (
@@ -580,6 +826,94 @@ export function MediaLibraryView({
           </div>
         )}
 
+        {bulkNotice && (
+          <div className="flex items-center justify-between border-b border-sky-500/30 bg-sky-500/10 px-4 py-2 text-xs text-sky-200">
+            <span>{bulkNotice}</span>
+            <button
+              type="button"
+              onClick={() => setBulkNotice(null)}
+              className="cursor-pointer font-medium text-sky-300 hover:text-sky-100"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {multiSelectedIds.length > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-500/30 bg-sky-950/50 px-4 py-2 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-sky-200">{multiSelectedIds.length} selected</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setMultiSelectedIds([])
+                  setMultiSelectMode(false)
+                }}
+                className="cursor-pointer rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-zinc-800"
+              >
+                Clear
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                aria-label="Move selected media to folder"
+                defaultValue=""
+                onChange={(e) => {
+                  const val = e.target.value
+                  e.target.value = ''
+                  if (!val) return
+                  void handleBulkMoveToFolder(val === '__unfiled__' ? null : val)
+                }}
+                className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200"
+              >
+                <option value="">Move to Folder...</option>
+                <option value="__unfiled__">Unfiled (remove folders)</option>
+                {collections.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => void handleBulkFavorite(true)}
+                className="cursor-pointer rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-amber-300 hover:bg-zinc-700"
+              >
+                ★ Favorite
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleBulkFavorite(false)}
+                className="cursor-pointer rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-300 hover:bg-zinc-700"
+              >
+                ☆ Unfavorite
+              </button>
+              {selectedImageAssets.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBulkModalState({
+                      assets: selectedImageAssets,
+                      warnings: [],
+                      skippedCount: 0
+                    })
+                  }
+                  className="cursor-pointer rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
+                >
+                  Create Slides ({selectedImageAssets.length})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setBulkDeleteIds([...multiSelectedIds])}
+                className="cursor-pointer rounded border border-rose-500/40 bg-rose-950/60 px-2.5 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-900/70"
+              >
+                Delete Selected
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="flex-1 overflow-y-auto p-4">
           {filteredAssets.length === 0 ? (
             <div className="flex h-full min-h-48 flex-col items-center justify-center rounded-lg border border-dashed border-zinc-800 p-8 text-center">
@@ -591,16 +925,21 @@ export function MediaLibraryView({
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
-              {filteredAssets.map((asset) => (
-                <MediaCard
-                  key={asset.id}
-                  asset={asset}
-                  isSelected={asset.id === selectedAssetId}
-                  usageCount={usageMap.get(asset.id) ?? 0}
-                  onSelect={handleSelectAsset}
-                  onToggleFavorite={(a) => void updateAsset(a.id, { isFavorite: !a.isFavorite })}
-                />
-              ))}
+              {filteredAssets.map((asset) => {
+                const isSelected = multiSelectedIds.includes(asset.id)
+                return (
+                  <MediaCard
+                    key={asset.id}
+                    asset={asset}
+                    isSelected={isSelected}
+                    isMultiSelected={multiSelectedIds.length > 1 && isSelected}
+                    usageCount={usageMap.get(asset.id) ?? 0}
+                    onSelect={handleSelectAsset}
+                    onContextMenu={handleCardContextMenu}
+                    onToggleFavorite={(a) => void updateAsset(a.id, { isFavorite: !a.isFavorite })}
+                  />
+                )
+              })}
             </div>
           )}
         </div>
@@ -878,6 +1217,147 @@ export function MediaLibraryView({
           onClose={() => setTransferModalTab(null)}
         />
       )}
+
+      {bulkModalState && (
+        <BulkImageImportModal
+          isOpen
+          assets={bulkModalState.assets}
+          warnings={bulkModalState.warnings}
+          skippedCount={bulkModalState.skippedCount}
+          onClose={() => {
+            setBulkModalState(null)
+            setMultiSelectMode(false)
+            setMultiSelectedIds([])
+          }}
+        />
+      )}
+
+      {contextMenu &&
+        createPortal(
+          <div
+            role="menu"
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            onMouseDown={(e) => e.stopPropagation()}
+            className="fixed z-50 w-52 rounded-md border border-zinc-700 bg-zinc-900 py-1 shadow-2xl"
+          >
+            <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              {contextMenu.targetIds.length} Selected
+            </div>
+            {assets.some((a) => contextMenu.targetIds.includes(a.id) && a.kind === 'image') && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const chosen = assets.filter(
+                    (a) => contextMenu.targetIds.includes(a.id) && a.kind === 'image'
+                  )
+                  setContextMenu(null)
+                  setBulkModalState({ assets: chosen, warnings: [], skippedCount: 0 })
+                }}
+                className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-emerald-300 hover:bg-zinc-800"
+              >
+                Create Slides (One Per Image)...
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setContextMenu(null)
+                void handleBulkFavorite(true)
+              }}
+              className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+            >
+              Add to Favorites
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setContextMenu(null)
+                void handleBulkFavorite(false)
+              }}
+              className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+            >
+              Remove from Favorites
+            </button>
+            {collections.length > 0 && (
+              <>
+                <div className="my-1 border-t border-zinc-800" />
+                {collections.map((col) => (
+                  <button
+                    key={col.id}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setContextMenu(null)
+                      void handleBulkMoveToFolder(col.id)
+                    }}
+                    className="flex w-full cursor-pointer items-center px-3 py-1 text-left text-xs text-zinc-300 hover:bg-zinc-800"
+                  >
+                    Move to: {col.name}
+                  </button>
+                ))}
+              </>
+            )}
+            <div className="my-1 border-t border-zinc-800" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const ids = [...contextMenu.targetIds]
+                setContextMenu(null)
+                setBulkDeleteIds(ids)
+              }}
+              className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-rose-400 hover:bg-zinc-800"
+            >
+              {contextMenu.targetIds.length > 1 ? 'Delete Selected...' : 'Delete Asset...'}
+            </button>
+          </div>,
+          document.body
+        )}
+
+      {bulkDeleteIds &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setBulkDeleteIds(null)
+            }}
+          >
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              className="w-full max-w-sm rounded-lg border border-zinc-700 bg-zinc-900 p-4 shadow-2xl"
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <h3 className="text-sm font-semibold text-zinc-100">
+                Delete {bulkDeleteIds.length} media item{bulkDeleteIds.length === 1 ? '' : 's'}?
+              </h3>
+              <p className="mt-1.5 text-xs text-zinc-400">
+                Any media currently used by slides, saved presentations, or Live output will be
+                safely skipped.
+              </p>
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBulkDeleteIds(null)}
+                  className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200 hover:bg-zinc-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmBulkDelete()}
+                  className="cursor-pointer rounded-md bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   )
 }

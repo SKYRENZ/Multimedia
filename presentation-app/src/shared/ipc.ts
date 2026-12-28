@@ -46,9 +46,12 @@ import type {
   OptionalDependencyActionResult,
   OptionalDependencyId,
   OutputMode,
+  PptxCacheActionResult,
   PptxConverterStatus,
+  PptxEditableImportResult,
   PptxImportPreviewResult,
   PptxImportProgress,
+  PptxTestConversionResult,
   PresentationActionResult,
   PresentationLibraryActionResult,
   PresentationLibrarySnapshot,
@@ -103,9 +106,13 @@ export const IPC_CHANNELS = {
   DEPS_VALIDATE: 'deps:validate',
   DEPS_STATE_CHANGED: 'deps:state-changed',
   PPTX_PREVIEW_IMPORT: 'pptx:preview-import',
+  PPTX_EXTRACT_EDITABLE: 'pptx:extract-editable',
+  PPTX_TEST_CONVERSION: 'pptx:test-conversion',
   PPTX_CONVERTER_STATUS: 'pptx:converter-status',
   PPTX_CANCEL_IMPORT: 'pptx:cancel-import',
   PPTX_DISCARD_PREVIEW: 'pptx:discard-preview',
+  PPTX_REMOVE_CACHE: 'pptx:remove-cache',
+  PPTX_CLEAR_UNUSED_CACHE: 'pptx:clear-unused-cache',
   PPTX_LIST_IMPORTED: 'pptx:list-imported',
   PPTX_PROGRESS: 'pptx:progress',
   DECK_LOAD: 'deck:load',
@@ -133,6 +140,7 @@ export const IPC_CHANNELS = {
   THEMES_DELETE_TEMPLATE: 'themes:delete-template',
   MEDIA_GET_CATALOG: 'media:get-catalog',
   MEDIA_IMPORT: 'media:import',
+  MEDIA_IMPORT_PATHS: 'media:import-paths',
   MEDIA_UPDATE_ASSET: 'media:update-asset',
   MEDIA_DELETE: 'media:delete',
   MEDIA_CREATE_COLLECTION: 'media:create-collection',
@@ -213,9 +221,19 @@ export interface PresentationApi {
   updateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>
   resetShortcuts: () => Promise<AppSettings>
   importPptxPreview: () => Promise<PptxImportPreviewResult>
+  importPptxEditable: () => Promise<PptxEditableImportResult>
+  testPptxConversion?: (params: {
+    slideNumber: number
+    filePath?: string | null
+  }) => Promise<PptxTestConversionResult>
   getPptxConverterStatus: () => Promise<PptxConverterStatus>
   cancelPptxImport: () => Promise<void>
   discardPptxPreview: (presentationId: string) => Promise<void>
+  removePptxCache: (
+    presentationId: string,
+    activePptxIds?: string[]
+  ) => Promise<PptxCacheActionResult>
+  clearUnusedPptxCache: (activePptxIds?: string[]) => Promise<PptxCacheActionResult>
   listImportedPresentations: () => Promise<ImportedPresentationMeta[]>
   onPptxImportProgress: (callback: (progress: PptxImportProgress) => void) => () => void
   loadActiveDeck: () => Promise<Slide[]>
@@ -255,6 +273,11 @@ export interface PresentationApi {
   deleteSlideTemplate: (templateId: string) => Promise<ThemeCatalogSnapshot>
   getMediaCatalog: () => Promise<MediaCatalogSnapshot>
   importMediaAssets: (collectionId?: string | null) => Promise<ImportMediaResult>
+  importMediaPaths: (
+    filePaths: string[],
+    collectionId?: string | null
+  ) => Promise<ImportMediaResult>
+  getPathForFile: (file: File) => string
   updateMediaAsset: (assetId: string, patch: MediaAssetPatch) => Promise<MediaCatalogResult>
   deleteMediaAsset: (assetId: string, referencedIds: string[]) => Promise<MediaCatalogResult>
   createMediaCollection: (name: string) => Promise<MediaCatalogResult>

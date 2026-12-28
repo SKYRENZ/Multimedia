@@ -21,6 +21,7 @@ import { BackgroundPanel } from './BackgroundPanel'
 import { ColorControl } from './ColorControl'
 import { ElementPropertiesSection } from './ElementPropertiesSection'
 import { LayersPanel } from './LayersPanel'
+import { InspectorMediaTab } from './InspectorMediaTab'
 
 interface SlidePropertiesPanelProps {
   slide: Slide
@@ -57,13 +58,14 @@ export function SlidePropertiesPanel({
   onResetToPresentationStyle,
   onResetToDefaultStyle
 }: SlidePropertiesPanelProps): React.JSX.Element {
-  const [activeTab, setActiveTab] = useState<'properties' | 'layers'>('properties')
+  const [activeTab, setActiveTab] = useState<'properties' | 'layers' | 'media'>('properties')
   const [contentOpen, setContentOpen] = useState(true)
   const [backgroundOpen, setBackgroundOpen] = useState(true)
   const [transitionsOpen, setTransitionsOpen] = useState(false)
   const [previewPhase, setPreviewPhase] = useState<'idle' | 'start' | 'end'>('idle')
 
   const selectedElementIds = useSlideStore((s) => s.selectedElementIds)
+  const addImageElement = useSlideStore((s) => s.addImageElement)
   const selectElements = useSlideStore((s) => s.selectElements)
   const updateElement = useSlideStore((s) => s.updateElement)
   const updateElementsBatch = useSlideStore((s) => s.updateElementsBatch)
@@ -141,6 +143,19 @@ export function SlidePropertiesPanel({
           >
             Layers ({elements.length})
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'media'}
+            onClick={() => setActiveTab('media')}
+            className={`cursor-pointer rounded px-2.5 py-1 font-medium ${
+              activeTab === 'media'
+                ? 'bg-zinc-800 text-zinc-100'
+                : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            Media
+          </button>
         </div>
         <button
           type="button"
@@ -154,7 +169,19 @@ export function SlidePropertiesPanel({
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        {activeTab === 'layers' ? (
+        {activeTab === 'media' ? (
+          <InspectorMediaTab
+            onInsertImage={(asset) => {
+              addImageElement(slide.id, asset)
+            }}
+            onSetBackground={(asset) => {
+              onUpdateBackground({
+                type: asset.kind === 'video' ? 'video' : 'image',
+                imageAssetId: asset.id
+              })
+            }}
+          />
+        ) : activeTab === 'layers' ? (
           <LayersPanel
             elements={elements}
             selectedElementIds={selectedElementIds}
