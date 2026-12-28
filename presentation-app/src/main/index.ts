@@ -1,7 +1,7 @@
-import { app, shell, BrowserWindow, ipcMain, nativeImage } from 'electron'
+import { app, dialog, shell, BrowserWindow, ipcMain, nativeImage } from 'electron'
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'fs'
 import { release as osRelease } from 'os'
-import { join } from 'path'
+import { basename, join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { DisplayManager } from './DisplayManager'
@@ -15,6 +15,7 @@ import { BibleManager } from './BibleManager'
 import { BiblePackageManager } from './bible/BiblePackageManager'
 import { SettingsManager } from './SettingsManager'
 import { PptxImportManager } from './PptxImportManager'
+import { extractEditablePptxSlides } from './pptxEditableExtractor'
 import { ThemeManager } from './ThemeManager'
 import { PresentationLibraryManager } from './PresentationLibraryManager'
 import { PresentationDeckTransferManager } from './PresentationDeckTransferManager'
@@ -286,6 +287,68 @@ function registerIpcHandlers(): void {
     })
   })
 
+  ipcMain.handle(IPC_CHANNELS.PPTX_EXTRACT_EDITABLE, async () => {
+    const validWindow = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+    const dialogOpts: Electron.OpenDialogOptions = {
+      title: 'Import Editable PowerPoint Presentation (.pptx)',
+      filters: [{ name: 'PowerPoint Presentation (*.pptx)', extensions: ['pptx'] }],
+      properties: ['openFile']
+    }
+    const sel = validWindow
+      ? await dialog.showOpenDialog(validWindow, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts)
+    if (sel.canceled || sel.filePaths.length === 0) {
+      return {
+        success: true,
+        canceled: true,
+        filename: null,
+        aspectRatio: null,
+        slides: [],
+        warnings: [],
+        extractedTextCount: 0,
+        extractedBackgroundCount: 0,
+        error: null
+      }
+    }
+    const filePath = sel.filePaths[0]
+    const filename = basename(filePath)
+    const tempDir = join(app.getPath('temp'), `selah-pptx-editable-${Date.now()}`)
+    try {
+      const extracted = await extractEditablePptxSlides(filePath, tempDir, async (paths) => {
+        const map = new Map<string, string>()
+        for (const p of paths) {
+          const res = await mediaManager.importFilePaths([p])
+          const assetId = res.importedAssets[0]?.id ?? res.skippedAssets[0]?.existingAssetId ?? null
+          if (assetId) map.set(p, assetId)
+        }
+        return map
+      })
+      return {
+        success: true,
+        canceled: false,
+        filename,
+        aspectRatio: extracted.aspectRatio,
+        slides: extracted.slides,
+        warnings: extracted.warnings,
+        extractedTextCount: extracted.extractedTextCount,
+        extractedBackgroundCount: extracted.extractedBackgroundCount,
+        error: null
+      }
+    } catch (error) {
+      return {
+        success: false,
+        canceled: false,
+        filename,
+        aspectRatio: null,
+        slides: [],
+        warnings: [],
+        extractedTextCount: 0,
+        extractedBackgroundCount: 0,
+        error: error instanceof Error ? error.message : 'Failed to extract editable PPTX slides.'
+      }
+    }
+  })
+
   ipcMain.handle(IPC_CHANNELS.PPTX_CONVERTER_STATUS, () => {
     return pptxImportManager.getConverterStatus()
   })
@@ -298,8 +361,37 @@ function registerIpcHandlers(): void {
     return pptxImportManager.discardPreview(presentationId)
   })
 
-  ipcMain.handle(IPC_CHANNELS.PPTX_LIST_IMPORTED, () => {
-    return pptxImportManager.listImported()
+  ipcMain.handle(
+    IPC_CHANNELS.PPTX_REMOVE_CACHE,
+    async (_event, presentationId: string, activePptxIds: string[] = []) => {
+      const libRefs = await presentationLibraryManager.getAllReferencedPptxIds()
+      const activeSlide = presentationManager.getState().activeSlide
+      const liveRef =
+        activeSlide?.type === 'blank' ? activeSlide.pptxSource?.presentationId : undefined
+      const protectedIds = new Set([...libRefs, ...activePptxIds, ...(liveRef ? [liveRef] : [])])
+      return pptxImportManager.removeCachedImport(presentationId, protectedIds)
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.PPTX_CLEAR_UNUSED_CACHE,
+    async (_event, activePptxIds: string[] = []) => {
+      const libRefs = await presentationLibraryManager.getAllReferencedPptxIds()
+      const activeSlide = presentationManager.getState().activeSlide
+      const liveRef =
+        activeSlide?.type === 'blank' ? activeSlide.pptxSource?.presentationId : undefined
+      const protectedIds = new Set([...libRefs, ...activePptxIds, ...(liveRef ? [liveRef] : [])])
+      return pptxImportManager.clearUnusedCache(protectedIds)
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.PPTX_LIST_IMPORTED, async () => {
+    const libRefs = await presentationLibraryManager.getAllReferencedPptxIds()
+    const activeSlide = presentationManager.getState().activeSlide
+    const liveRef =
+      activeSlide?.type === 'blank' ? activeSlide.pptxSource?.presentationId : undefined
+    const protectedIds = new Set([...libRefs, ...(liveRef ? [liveRef] : [])])
+    return pptxImportManager.listImportedWithStats(protectedIds)
   })
 
   ipcMain.handle(IPC_CHANNELS.DECK_LOAD, () => {
@@ -421,6 +513,16 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.MEDIA_IMPORT, (_event, collectionId?: string | null) => {
     return mediaManager.importWithDialog(mainWindow, collectionId)
   })
+
+  ipcMain.handle(
+    IPC_CHANNELS.MEDIA_IMPORT_PATHS,
+    (_event, filePaths: string[], collectionId?: string | null) => {
+      const safePaths = Array.isArray(filePaths)
+        ? filePaths.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+        : []
+      return mediaManager.importFilePaths(safePaths, collectionId)
+    }
+  )
 
   ipcMain.handle(
     IPC_CHANNELS.MEDIA_UPDATE_ASSET,
@@ -670,6 +772,16 @@ function registerIpcHandlers(): void {
     ipcMain.handle(IPC_CHANNELS.COMPAT_OPEN_CI_RESULTS, () => {
       return compatibilityManager.openCiResults()
     })
+    ipcMain.handle(
+      IPC_CHANNELS.PPTX_TEST_CONVERSION,
+      (_event, params: { slideNumber: number; filePath?: string | null }) => {
+        return pptxImportManager.testConvertSingleSlide(
+          mainWindow,
+          params?.slideNumber ?? 1,
+          params?.filePath ?? null
+        )
+      }
+    )
     ipcMain.handle(IPC_CHANNELS.TROUBLESHOOTING_GET_CONFIG, () => {
       return { ...troubleshootingConfig }
     })

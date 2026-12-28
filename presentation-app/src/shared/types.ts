@@ -439,6 +439,29 @@ export interface ImportedPresentationMeta {
   slideCount: number
   warnings: string[]
   slides: PptxPreviewSlide[]
+  estimatedCacheBytes?: number
+  inUse?: boolean
+}
+
+export interface PptxCacheActionResult {
+  ok: boolean
+  removedCount: number
+  skippedCount: number
+  freedBytes: number
+  error: string | null
+  presentations: ImportedPresentationMeta[]
+}
+
+export interface PptxEditableImportResult {
+  success: boolean
+  canceled: boolean
+  filename: string | null
+  aspectRatio: string | null
+  slides: BlankSlide[]
+  warnings: string[]
+  extractedTextCount: number
+  extractedBackgroundCount: number
+  error: string | null
 }
 
 export interface PptxImportPreviewResult {
@@ -1273,4 +1296,34 @@ export interface MacOSPresentationDiagnostics {
   rendererErrors: PresentationProcessErrorEntry[]
   gpuErrors: PresentationProcessErrorEntry[]
   warnings: string[]
+}
+
+/**
+ * Development-only single-slide PPTX test conversion diagnostics.
+ * Never saves test slides into the Presentation Library or catalog.
+ */
+export interface PptxTestConversionStageTiming {
+  stage: string
+  durationMs: number
+}
+
+export interface PptxTestConversionResult {
+  ok: boolean
+  canceled: boolean
+  filePath: string | null
+  filename: string | null
+  slideNumber: number
+  totalSlides: number | null
+  renderer: 'poppler' | 'chromium' | 'none'
+  imageDataUrl: string | null
+  width: number | null
+  height: number | null
+  fileBytes: number | null
+  isLikelyBlack: boolean
+  blackWarning: string | null
+  cacheStatus?: 'HIT' | 'MISS'
+  cacheReason?: string | null
+  stageTimings: PptxTestConversionStageTiming[]
+  totalMs: number
+  error: string | null
 }

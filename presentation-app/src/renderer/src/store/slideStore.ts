@@ -161,6 +161,7 @@ interface SlideStoreState {
   historyFuture: Slide[][]
   addSlide: (type?: SlideType, inheritedStyle?: SlideStyle) => Slide
   addSlides: (newSlides: Slide[]) => void
+  insertSlidesAfterSelected: (newSlides: Slide[]) => void
   replaceSlides: (newSlides: Slide[], presentationStyle?: SlideStyle | null) => void
   refreshSongSlides: (song: Song, fallbackStyle?: SlideStyle) => number
   regenerateSongSlides: (params: {
@@ -206,6 +207,7 @@ interface SlideStoreState {
   redo: () => boolean
   addTextElement: (slideId: string, inheritedStyle?: SlideStyle) => TextSlideElement | null
   addImageElement: (slideId: string, asset: MediaAsset) => ImageSlideElement | null
+  addImageElementsBatch: (slideId: string, assets: MediaAsset[]) => void
   addShapeElement: (slideId: string, shapeType: ShapeType) => ShapeSlideElement | null
   updateElement: (
     slideId: string,
@@ -336,6 +338,32 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
       slides: [...state.slides, ...newSlides],
       selectedSlideId: newSlides[0].id
     }))
+  },
+
+  insertSlidesAfterSelected: (newSlides: Slide[]) => {
+    if (newSlides.length === 0) return
+    set((state) => {
+      const previousSnapshot = cloneSlidesForHistory(state.slides)
+      const selectedIdx = state.selectedSlideId
+        ? state.slides.findIndex((s) => s.id === state.selectedSlideId)
+        : -1
+      const insertAt = selectedIdx >= 0 ? selectedIdx + 1 : state.slides.length
+      const nextSlides = [
+        ...state.slides.slice(0, insertAt),
+        ...newSlides,
+        ...state.slides.slice(insertAt)
+      ]
+      return {
+        slides: nextSlides,
+        selectedSlideId: newSlides[0].id,
+        selectedSlideIds: [newSlides[0].id],
+        selectionAnchorSlideId: newSlides[0].id,
+        selectedElementIds: [],
+        editingElementId: null,
+        historyPast: [...state.historyPast.slice(-(MAX_ELEMENT_HISTORY - 1)), previousSnapshot],
+        historyFuture: []
+      }
+    })
   },
 
   replaceSlides: (newSlides: Slide[], presentationStyle?: SlideStyle | null) => {
@@ -1189,8 +1217,14 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
     const naturalH = asset.height && asset.height > 0 ? asset.height : 600
     const ratio = naturalW / naturalH
     const maxW = 640
-    const width = Math.min(maxW, Math.max(200, naturalW))
-    const height = Math.max(MIN_ELEMENT_SIZE, Math.round(width / ratio))
+    const maxH = 720
+    let width = Math.min(maxW, Math.max(200, naturalW))
+    let height = Math.round(width / ratio)
+    if (height > maxH) {
+      height = maxH
+      width = Math.max(MIN_ELEMENT_SIZE, Math.round(height * ratio))
+    }
+    height = Math.max(MIN_ELEMENT_SIZE, height)
     const element: ImageSlideElement = {
       id: crypto.randomUUID(),
       type: 'image',
@@ -1222,6 +1256,55 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
       editingElementId: null
     }))
     return element
+  },
+
+  addImageElementsBatch: (slideId: string, assets: MediaAsset[]) => {
+    const slide = get().slides.find((s) => s.id === slideId)
+    const images = assets.filter((a) => a.kind === 'image')
+    if (!slide || images.length === 0) return
+    const previousSnapshot = cloneSlidesForHistory(get().slides)
+    const baseZ = getNextZIndex(slide.elements)
+    const newElements: ImageSlideElement[] = images.map((asset, idx) => {
+      const naturalW = asset.width && asset.width > 0 ? asset.width : 800
+      const naturalH = asset.height && asset.height > 0 ? asset.height : 600
+      const ratio = naturalW / naturalH
+      const maxW = 640
+      const maxH = 720
+      let width = Math.min(maxW, Math.max(200, naturalW))
+      let height = Math.round(width / ratio)
+      if (height > maxH) {
+        height = maxH
+        width = Math.max(MIN_ELEMENT_SIZE, Math.round(height * ratio))
+      }
+      height = Math.max(MIN_ELEMENT_SIZE, height)
+      const offset = (idx % 6) * 28 - Math.min(images.length - 1, 5) * 14
+      return {
+        id: crypto.randomUUID(),
+        type: 'image',
+        name: asset.displayName || 'Image',
+        x: Math.max(0, Math.min(1920 - width, Math.round((1920 - width) / 2 + offset))),
+        y: Math.max(0, Math.min(1080 - height, Math.round((1080 - height) / 2 + offset))),
+        width,
+        height,
+        rotation: 0,
+        zIndex: baseZ + idx,
+        locked: false,
+        visible: true,
+        opacity: 100,
+        imageAssetId: asset.id,
+        fit: 'contain',
+        lockAspectRatio: true,
+        aspectRatio: ratio
+      }
+    })
+    set((state) => ({
+      slides: updateSlideElements(state.slides, slideId, (els) =>
+        normalizeElementZIndices([...els, ...newElements])
+      ),
+      selectedElementIds: newElements.map((el) => el.id),
+      historyPast: [...state.historyPast.slice(-(MAX_ELEMENT_HISTORY - 1)), previousSnapshot],
+      historyFuture: []
+    }))
   },
 
   addShapeElement: (slideId: string, shapeType: ShapeType) => {

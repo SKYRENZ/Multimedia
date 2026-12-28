@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, nativeImage } from 'electron'
 import { execFile, type ChildProcess } from 'child_process'
-import { randomUUID } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
+import { createReadStream } from 'fs'
 import {
   copyFile,
   mkdir,
@@ -21,10 +22,13 @@ import { inflateRaw } from 'zlib'
 import { debugManager } from './DebugManager'
 import type {
   ImportedPresentationMeta,
+  PptxCacheActionResult,
   PptxConverterStatus,
   PptxImportPreviewResult,
   PptxImportProgress,
   PptxPreviewSlide,
+  PptxTestConversionResult,
+  PptxTestConversionStageTiming,
   Slide
 } from '../shared/types'
 
@@ -276,6 +280,90 @@ function classifyAspectRatio(
   return { label: `${ratio.toFixed(2)}:1`, w: ratio, h: 1 }
 }
 
+interface CachedPresentationMeta extends ImportedPresentationMeta {
+  sourceSha256?: string
+}
+
+async function computeFileSha256(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256')
+    const stream = createReadStream(filePath)
+    stream.on('data', (chunk) => hash.update(chunk))
+    stream.on('end', () => resolve(hash.digest('hex')))
+    stream.on('error', reject)
+  })
+}
+
+/**
+ * Samples ~900 pixels across a NativeImage to detect solid-black or fully transparent
+ * captures returned before Chromium's offscreen PDF plugin finishes painting.
+ */
+function isLikelyBlankOrBlackImage(img: Electron.NativeImage): boolean {
+  if (img.isEmpty()) return true
+  const size = img.getSize()
+  if (size.width <= 0 || size.height <= 0) return true
+  const bitmap = img.toBitmap()
+  if (bitmap.length < 4) return true
+  const totalPixels = Math.floor(bitmap.length / 4)
+  const step = Math.max(1, Math.floor(totalPixels / 900))
+  let sampled = 0
+  let darkOrEmpty = 0
+  for (let i = 0; i < totalPixels; i += step) {
+    const offset = i * 4
+    const b = bitmap[offset]
+    const g = bitmap[offset + 1]
+    const r = bitmap[offset + 2]
+    const a = bitmap[offset + 3]
+    sampled += 1
+    if (a < 16 || (r < 8 && g < 8 && b < 8)) {
+      darkOrEmpty += 1
+    }
+  }
+  return sampled > 0 && darkOrEmpty / sampled >= 0.995
+}
+
+/**
+ * Reads exact PNG width/height directly from the 24-byte IHDR header without
+ * decoding the entire image bitmap into memory.
+ */
+async function readPngHeaderDimensions(
+  filePath: string
+): Promise<{ width: number; height: number } | null> {
+  const fh = await open(filePath, 'r')
+  try {
+    const header = Buffer.alloc(24)
+    const { bytesRead } = await fh.read(header, 0, 24, 0)
+    if (bytesRead < 24) return null
+    const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    if (!header.subarray(0, 8).equals(pngSig)) return null
+    if (header.toString('ascii', 12, 16) !== 'IHDR') return null
+    const width = header.readUInt32BE(16)
+    const height = header.readUInt32BE(20)
+    if (width === 0 || height === 0) return null
+    return { width, height }
+  } finally {
+    await fh.close()
+  }
+}
+
+async function measureDirBytes(dirPath: string): Promise<number> {
+  try {
+    const entries = await readdir(dirPath)
+    let total = 0
+    for (const entry of entries) {
+      try {
+        const st = await stat(join(dirPath, entry))
+        if (st.isFile()) total += st.size
+      } catch {
+        // Ignore transient stat error
+      }
+    }
+    return total
+  } catch {
+    return 0
+  }
+}
+
 /**
  * Inspects and converts offline .pptx files into high-resolution static slide images
  * using local LibreOffice (when installed) and stores them under userData/presentations.
@@ -287,17 +375,24 @@ export class PptxImportManager {
   private baseDir = ''
   private assetsDir = ''
   private thumbsDir = ''
+  private pdfCacheDir = ''
   private catalogPath = ''
   private catalogBackupPath = ''
   private deckPath = ''
   private deckBackupPath = ''
-  private catalog: ImportedPresentationMeta[] = []
+  private catalog: CachedPresentationMeta[] = []
   private catalogWriteBlocked = false
   private activeChild: ChildProcess | null = null
   private activeFallbackWindow: BrowserWindow | null = null
   private isImporting = false
   private canceled = false
   private initialized = false
+  private cachedLoLookup: {
+    path: string | null
+    source: 'managed' | 'bundled' | 'system' | 'none'
+    ts: number
+  } | null = null
+  private cachedPopplerLookup: { path: string | null; ts: number } | null = null
 
   public async initialize(userDataDirOverride?: string): Promise<void> {
     if (this.initialized) return
@@ -306,6 +401,7 @@ export class PptxImportManager {
     this.baseDir = join(userDataDirOverride ?? app.getPath('userData'), 'presentations')
     this.assetsDir = join(this.baseDir, 'assets')
     this.thumbsDir = join(this.baseDir, 'thumbs')
+    this.pdfCacheDir = join(this.baseDir, 'pdf-cache')
     this.catalogPath = join(this.baseDir, 'catalog.json')
     this.catalogBackupPath = join(this.baseDir, 'catalog.bak.json')
     this.deckPath = join(this.baseDir, 'active-deck.json')
@@ -313,6 +409,7 @@ export class PptxImportManager {
 
     await mkdir(this.assetsDir, { recursive: true })
     await mkdir(this.thumbsDir, { recursive: true })
+    await mkdir(this.pdfCacheDir, { recursive: true })
     await this.loadCatalog()
   }
 
@@ -322,6 +419,139 @@ export class PptxImportManager {
       warnings: [...p.warnings],
       slides: p.slides.map((s) => ({ ...s }))
     }))
+  }
+
+  public async listImportedWithStats(
+    protectedIds: Iterable<string> = []
+  ): Promise<ImportedPresentationMeta[]> {
+    const protectedSet = new Set(protectedIds)
+    const results: ImportedPresentationMeta[] = []
+    for (const p of this.catalog) {
+      const [assetsBytes, thumbsBytes] = await Promise.all([
+        measureDirBytes(join(this.assetsDir, p.id)),
+        measureDirBytes(join(this.thumbsDir, p.id))
+      ])
+      results.push({
+        id: p.id,
+        filename: p.filename,
+        importedAt: p.importedAt,
+        aspectRatio: p.aspectRatio,
+        slideCount: p.slideCount,
+        warnings: [...p.warnings],
+        slides: p.slides.map((s) => ({ ...s })),
+        estimatedCacheBytes: assetsBytes + thumbsBytes,
+        inUse: protectedSet.has(p.id)
+      })
+    }
+    return results
+  }
+
+  public async removeCachedImport(
+    presentationId: string,
+    protectedIds: Iterable<string> = []
+  ): Promise<PptxCacheActionResult> {
+    const protectedSet = new Set(protectedIds)
+    const target = this.catalog.find((p) => p.id === presentationId)
+    if (!target) {
+      return {
+        ok: false,
+        removedCount: 0,
+        skippedCount: 0,
+        freedBytes: 0,
+        error: 'Cached presentation entry not found.',
+        presentations: await this.listImportedWithStats(protectedSet)
+      }
+    }
+    if (protectedSet.has(presentationId)) {
+      return {
+        ok: false,
+        removedCount: 0,
+        skippedCount: 1,
+        freedBytes: 0,
+        error:
+          'Cannot remove cache while this presentation is referenced by saved or active slides.',
+        presentations: await this.listImportedWithStats(protectedSet)
+      }
+    }
+
+    const [assetsBytes, thumbsBytes] = await Promise.all([
+      measureDirBytes(join(this.assetsDir, presentationId)),
+      measureDirBytes(join(this.thumbsDir, presentationId))
+    ])
+    this.catalog = this.catalog.filter((p) => p.id !== presentationId)
+    await this.saveCatalog()
+    await Promise.allSettled([
+      rm(join(this.assetsDir, presentationId), { recursive: true, force: true }),
+      rm(join(this.thumbsDir, presentationId), { recursive: true, force: true })
+    ])
+    if (target.sourceSha256 && !this.catalog.some((p) => p.sourceSha256 === target.sourceSha256)) {
+      await rm(join(this.pdfCacheDir, `${target.sourceSha256}.pdf`), { force: true }).catch(
+        () => undefined
+      )
+    }
+    return {
+      ok: true,
+      removedCount: 1,
+      skippedCount: 0,
+      freedBytes: assetsBytes + thumbsBytes,
+      error: null,
+      presentations: await this.listImportedWithStats(protectedSet)
+    }
+  }
+
+  public async clearUnusedCache(
+    protectedIds: Iterable<string> = []
+  ): Promise<PptxCacheActionResult> {
+    const protectedSet = new Set(protectedIds)
+    const toRemove = this.catalog.filter((p) => !protectedSet.has(p.id))
+    const skippedCount = this.catalog.length - toRemove.length
+    let freedBytes = 0
+    for (const p of toRemove) {
+      const [assetsBytes, thumbsBytes] = await Promise.all([
+        measureDirBytes(join(this.assetsDir, p.id)),
+        measureDirBytes(join(this.thumbsDir, p.id))
+      ])
+      freedBytes += assetsBytes + thumbsBytes
+    }
+
+    this.catalog = this.catalog.filter((p) => protectedSet.has(p.id))
+    await this.saveCatalog()
+
+    for (const p of toRemove) {
+      await Promise.allSettled([
+        rm(join(this.assetsDir, p.id), { recursive: true, force: true }),
+        rm(join(this.thumbsDir, p.id), { recursive: true, force: true })
+      ])
+    }
+
+    // Clean orphaned cached PDFs and single-slide PNGs no longer referenced by any catalog entry
+    const activeHashes = new Set(
+      this.catalog.map((p) => p.sourceSha256).filter((h): h is string => Boolean(h))
+    )
+    try {
+      const cacheEntries = await readdir(this.pdfCacheDir)
+      for (const entry of cacheEntries) {
+        if (!entry.endsWith('.pdf') && !entry.endsWith('.png')) continue
+        const hashPrefix = entry.split('.')[0].split('-slide-')[0]
+        if (!activeHashes.has(hashPrefix)) {
+          const full = join(this.pdfCacheDir, entry)
+          const st = await stat(full).catch(() => null)
+          if (st?.isFile()) freedBytes += st.size
+          await rm(full, { force: true }).catch(() => undefined)
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+
+    return {
+      ok: true,
+      removedCount: toRemove.length,
+      skippedCount,
+      freedBytes,
+      error: null,
+      presentations: await this.listImportedWithStats(protectedSet)
+    }
   }
 
   public resolveSlideFilePath(
@@ -434,6 +664,351 @@ export class PptxImportManager {
     }
   }
 
+  public async testConvertSingleSlide(
+    parentWindow: BrowserWindow | null,
+    requestedSlideNumber: number,
+    existingFilePath?: string | null
+  ): Promise<PptxTestConversionResult> {
+    const startAll = Date.now()
+    const stageTimings: PptxTestConversionStageTiming[] = []
+    const recordStage = (stage: string, since: number): void => {
+      stageTimings.push({ stage, durationMs: Date.now() - since })
+    }
+
+    let filePath = existingFilePath?.trim() || null
+    if (!filePath) {
+      const validWindow = parentWindow && !parentWindow.isDestroyed() ? parentWindow : null
+      const dialogOptions: Electron.OpenDialogOptions = {
+        title: 'Select PowerPoint File for Single-Slide Test',
+        properties: ['openFile'],
+        filters: [{ name: 'PowerPoint Presentation', extensions: ['pptx'] }]
+      }
+      const res = validWindow
+        ? await dialog.showOpenDialog(validWindow, dialogOptions)
+        : await dialog.showOpenDialog(dialogOptions)
+      if (res.canceled || res.filePaths.length === 0) {
+        return {
+          ok: false,
+          canceled: true,
+          filePath: null,
+          filename: null,
+          slideNumber: Math.max(1, Math.floor(requestedSlideNumber || 1)),
+          totalSlides: null,
+          renderer: 'none',
+          imageDataUrl: null,
+          width: null,
+          height: null,
+          fileBytes: null,
+          isLikelyBlack: false,
+          blackWarning: null,
+          stageTimings,
+          totalMs: Date.now() - startAll,
+          error: null
+        }
+      }
+      filePath = res.filePaths[0]
+    }
+
+    const fileName = basename(filePath)
+    let targetSlide = Math.max(1, Math.floor(requestedSlideNumber || 1))
+    const tempDir = join(app.getPath('temp'), `selah-pptx-test-${randomUUID()}`)
+    const profileDir = join(app.getPath('userData'), 'lo-converter-profile')
+
+    try {
+      const tInspect = Date.now()
+      const inspection = await this.validateAndInspectPptx(filePath)
+      recordStage('inspect-pptx', tInspect)
+      if (targetSlide > inspection.slideCount) {
+        targetSlide = inspection.slideCount
+      }
+
+      const tLookup = Date.now()
+      const lo =
+        this.cachedLoLookup && Date.now() - this.cachedLoLookup.ts < 30_000
+          ? this.cachedLoLookup
+          : await this.findLibreOffice().then((res) => {
+              this.cachedLoLookup = { ...res, ts: Date.now() }
+              return res
+            })
+      if (!lo.path) {
+        recordStage('converter-lookup', tLookup)
+        return {
+          ok: false,
+          canceled: false,
+          filePath,
+          filename: fileName,
+          slideNumber: targetSlide,
+          totalSlides: inspection.slideCount,
+          renderer: 'none',
+          imageDataUrl: null,
+          width: null,
+          height: null,
+          fileBytes: null,
+          isLikelyBlack: false,
+          blackWarning: null,
+          stageTimings,
+          totalMs: Date.now() - startAll,
+          error:
+            'LibreOffice is not installed. Open Settings → Storage → Optional Dependencies to install it.'
+        }
+      }
+      const pdftoppmPath =
+        this.cachedPopplerLookup && Date.now() - this.cachedPopplerLookup.ts < 30_000
+          ? this.cachedPopplerLookup.path
+          : await this.findPoppler().then((res) => {
+              this.cachedPopplerLookup = { path: res, ts: Date.now() }
+              return res
+            })
+      recordStage('converter-lookup', tLookup)
+
+      const tHash = Date.now()
+      const sha256 = await computeFileSha256(filePath)
+      recordStage('sha256-hash', tHash)
+
+      // Fast path: reuse cached rendered slide PNG keyed by source hash, slide index,
+      // renderer version, and target resolution (1920). Avoids tempDir & Poppler entirely.
+      const tCacheLookup = Date.now()
+      const cacheVersion = 'v2'
+      const cachedSlidePng = join(
+        this.pdfCacheDir,
+        `${sha256}-slide-${targetSlide}-${cacheVersion}-1920.png`
+      )
+      const cachedSlideStat = await stat(cachedSlidePng).catch(() => null)
+      recordStage('cache-lookup', tCacheLookup)
+      const cacheReason = !cachedSlideStat
+        ? 'No cached PNG for source hash, slide index, version (v2), and 1920px'
+        : !cachedSlideStat.isFile() || cachedSlideStat.size <= 0
+          ? 'Cached PNG file is empty or invalid'
+          : null
+      if (cachedSlideStat && cachedSlideStat.isFile() && cachedSlideStat.size > 0) {
+        const tCacheRead = Date.now()
+        const rawPng = await readFile(cachedSlidePng)
+        const dims = await readPngHeaderDimensions(cachedSlidePng)
+        recordStage('cache-disk-read', tCacheRead)
+        const tB64 = Date.now()
+        const imageDataUrl = `data:image/png;base64,${rawPng.toString('base64')}`
+        recordStage('base64-encode', tB64)
+        return {
+          ok: true,
+          canceled: false,
+          filePath,
+          filename: fileName,
+          slideNumber: targetSlide,
+          totalSlides: inspection.slideCount,
+          renderer: pdftoppmPath ? 'poppler' : 'chromium',
+          imageDataUrl,
+          width: dims?.width ?? null,
+          height: dims?.height ?? null,
+          fileBytes: cachedSlideStat.size,
+          isLikelyBlack: false,
+          blackWarning: null,
+          cacheStatus: 'HIT',
+          cacheReason: 'Valid cached 1920px PNG reused (Poppler skipped)',
+          stageTimings,
+          totalMs: Date.now() - startAll,
+          error: null
+        }
+      }
+
+      const tMkdir = Date.now()
+      await mkdir(tempDir, { recursive: true })
+      await mkdir(this.pdfCacheDir, { recursive: true })
+      recordStage('disk-mkdir', tMkdir)
+
+      const tPdf = Date.now()
+      let pdfPath: string
+      let reusedPdf = false
+      const cachedPdfPath = join(this.pdfCacheDir, `${sha256}.pdf`)
+      const cachedPdfStat = await stat(cachedPdfPath).catch(() => null)
+      if (cachedPdfStat && cachedPdfStat.isFile() && cachedPdfStat.size > 0) {
+        pdfPath = cachedPdfPath
+        reusedPdf = true
+        recordStage('libreoffice-pdf (cache hit)', tPdf)
+      } else {
+        await mkdir(profileDir, { recursive: true })
+        await rm(join(profileDir, '.lock'), { force: true }).catch(() => undefined)
+        const stagedPptxPath = join(tempDir, 'input.pptx')
+        await copyFile(filePath, stagedPptxPath)
+        const generatedPdfPath = await this.convertPptxToPdf(
+          lo.path,
+          stagedPptxPath,
+          tempDir,
+          profileDir
+        )
+        await copyFile(generatedPdfPath, cachedPdfPath).catch(() => undefined)
+        pdfPath = generatedPdfPath
+        recordStage('libreoffice-pdf', tPdf)
+      }
+      void reusedPdf
+
+      const tRender = Date.now()
+      let rendererUsed: 'poppler' | 'chromium' = 'chromium'
+      let outPngPath: string | null = null
+
+      if (pdftoppmPath) {
+        try {
+          const prefix = join(tempDir, `test-slide-${targetSlide}`)
+          const popplerBinDir = dirname(pdftoppmPath)
+          const env =
+            process.platform === 'darwin'
+              ? {
+                  ...process.env,
+                  DYLD_LIBRARY_PATH: [
+                    join(pdftoppmPath, '../../lib'),
+                    process.env.DYLD_LIBRARY_PATH ?? ''
+                  ]
+                    .filter(Boolean)
+                    .join(':')
+                }
+              : process.platform === 'win32'
+                ? {
+                    ...process.env,
+                    PATH: [popplerBinDir, process.env.PATH ?? ''].filter(Boolean).join(';')
+                  }
+                : process.env
+          await execFileAsync(
+            pdftoppmPath,
+            [
+              '-png',
+              '-scale-to-x',
+              '1920',
+              '-scale-to-y',
+              '-1',
+              '-f',
+              String(targetSlide),
+              '-l',
+              String(targetSlide),
+              '-singlefile',
+              pdfPath,
+              prefix
+            ],
+            {
+              timeout: 45_000,
+              maxBuffer: CONVERSION_MAX_BUFFER_BYTES,
+              cwd: popplerBinDir,
+              env
+            }
+          )
+          const candidate = `${prefix}.png`
+          const st = await stat(candidate).catch(() => null)
+          if (st && st.isFile() && st.size > 0) {
+            outPngPath = candidate
+            rendererUsed = 'poppler'
+          }
+        } catch {
+          // Fall back to Chromium below
+        }
+      }
+
+      if (!outPngPath) {
+        const width = Math.round(720 * (inspection.widthRatio / inspection.heightRatio))
+        const height = 720
+        const win = new BrowserWindow({
+          width,
+          height,
+          frame: false,
+          useContentSize: true,
+          show: false,
+          backgroundColor: '#000000',
+          webPreferences: {
+            offscreen: true,
+            plugins: true,
+            partition: 'pptx-pdf-render'
+          }
+        })
+        try {
+          const fileUrl = `${pathToFileURL(pdfPath).href}#page=${targetSlide}&toolbar=0&navpanes=0&scrollbar=0&view=Fit`
+          await win.loadURL(fileUrl)
+          await new Promise((r) => setTimeout(r, 450))
+          let img = await win.webContents.capturePage()
+          if (isLikelyBlankOrBlackImage(img) && !win.isDestroyed()) {
+            await new Promise((r) => setTimeout(r, 900))
+            img = await win.webContents.capturePage()
+          }
+          if (img.isEmpty()) {
+            throw new Error(`Chromium captured an empty image for slide ${targetSlide}.`)
+          }
+          const candidate = join(tempDir, `test-slide-${targetSlide}.png`)
+          await writeFile(candidate, img.toPNG())
+          outPngPath = candidate
+          rendererUsed = 'chromium'
+        } finally {
+          if (!win.isDestroyed()) win.destroy()
+        }
+      }
+      recordStage(`render-slide (${rendererUsed})`, tRender)
+
+      const tValidate = Date.now()
+      const fileStat = await stat(outPngPath)
+      // Fast header check first to validate PNG magic + dimensions before full decode.
+      const headerDims = await readPngHeaderDimensions(outPngPath)
+      if (!headerDims) {
+        recordStage('validate-image', tValidate)
+        throw new Error(`Converted PNG for slide ${targetSlide} has an invalid header.`)
+      }
+      const rawPngBytes = await readFile(outPngPath)
+      const img = nativeImage.createFromBuffer(rawPngBytes)
+      if (img.isEmpty()) {
+        recordStage('validate-image', tValidate)
+        throw new Error(`Converted PNG for slide ${targetSlide} could not be decoded.`)
+      }
+      const isLikelyBlack = isLikelyBlankOrBlackImage(img)
+      if (!isLikelyBlack) {
+        // Persist successful single-slide render to cache for instant subsequent lookups.
+        await writeFile(cachedSlidePng, rawPngBytes).catch(() => undefined)
+      }
+      recordStage('validate-image', tValidate)
+      const tB64 = Date.now()
+      // Reuse raw PNG bytes directly instead of re-encoding via img.toPNG().
+      const imageDataUrl = `data:image/png;base64,${rawPngBytes.toString('base64')}`
+      recordStage('base64-encode', tB64)
+
+      return {
+        ok: true,
+        canceled: false,
+        filePath,
+        filename: fileName,
+        slideNumber: targetSlide,
+        totalSlides: inspection.slideCount,
+        renderer: rendererUsed,
+        imageDataUrl,
+        width: headerDims.width,
+        height: headerDims.height,
+        fileBytes: fileStat.size,
+        isLikelyBlack,
+        blackWarning: isLikelyBlack
+          ? 'Warning: Image appears solid black or blank. Verify whether this slide is intentionally black or retry with Poppler.'
+          : null,
+        cacheStatus: 'MISS',
+        cacheReason: cacheReason ?? 'Rendered fresh and cached',
+        stageTimings,
+        totalMs: Date.now() - startAll,
+        error: null
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        canceled: false,
+        filePath,
+        filename: fileName,
+        slideNumber: targetSlide,
+        totalSlides: null,
+        renderer: 'none',
+        imageDataUrl: null,
+        width: null,
+        height: null,
+        fileBytes: null,
+        isLikelyBlack: false,
+        blackWarning: null,
+        stageTimings,
+        totalMs: Date.now() - startAll,
+        error: error instanceof Error ? error.message : String(error)
+      }
+    } finally {
+      await rm(tempDir, { recursive: true, force: true }).catch(() => undefined)
+    }
+  }
+
   public async importWithDialog(
     parentWindow: BrowserWindow | null,
     onProgress: (p: PptxImportProgress) => void
@@ -520,6 +1095,46 @@ export class PptxImportManager {
         }
       }
 
+      // Fast-path cache check: reuse persistent converted slides when the source
+      // .pptx SHA-256 is unchanged and all slide PNGs still exist on disk.
+      let sourceSha256: string | undefined
+      try {
+        sourceSha256 = await computeFileSha256(filePath)
+        const cached = this.catalog.find((m) => m.sourceSha256 === sourceSha256)
+        if (cached && cached.slides.length > 0) {
+          let allExist = true
+          for (const s of cached.slides) {
+            const assetPath = this.resolveSlideFilePath('pptx', cached.id, String(s.slideNumber))
+            if (!assetPath) {
+              allExist = false
+              break
+            }
+            const st = await stat(assetPath).catch(() => null)
+            if (!st || !st.isFile() || st.size === 0) {
+              allExist = false
+              break
+            }
+          }
+          if (allExist) {
+            onProgress({
+              stage: 'done',
+              message: `Reused cached conversion (${cached.slides.length} slides).`,
+              indeterminate: false
+            })
+            return {
+              success: true,
+              canceled: false,
+              dependencyMissing: false,
+              missingDependencyMessage: null,
+              error: null,
+              preview: cached
+            }
+          }
+        }
+      } catch {
+        // Non-fatal: proceed with full conversion
+      }
+
       onProgress({
         stage: 'preparing-converter',
         message: 'Preparing offline converter...',
@@ -547,21 +1162,37 @@ export class PptxImportManager {
 
       try {
         await mkdir(tempDir, { recursive: true })
-        await mkdir(profileDir, { recursive: true })
-        await rm(join(profileDir, '.lock'), { force: true }).catch(() => undefined)
+        await mkdir(this.pdfCacheDir, { recursive: true })
         await mkdir(outAssetsDir, { recursive: true })
         await mkdir(outThumbsDir, { recursive: true })
 
-        const stagedPptxPath = join(tempDir, 'input.pptx')
-        await copyFile(filePath, stagedPptxPath)
+        let pdfPath: string
+        const cachedPdfPath = sourceSha256 ? join(this.pdfCacheDir, `${sourceSha256}.pdf`) : null
+        const cachedPdfStat = cachedPdfPath ? await stat(cachedPdfPath).catch(() => null) : null
+        if (cachedPdfPath && cachedPdfStat && cachedPdfStat.isFile() && cachedPdfStat.size > 0) {
+          onProgress({
+            stage: 'converting-pdf',
+            message: 'Reusing cached PDF conversion...',
+            indeterminate: true
+          })
+          pdfPath = cachedPdfPath
+        } else {
+          await mkdir(profileDir, { recursive: true })
+          await rm(join(profileDir, '.lock'), { force: true }).catch(() => undefined)
+          const stagedPptxPath = join(tempDir, 'input.pptx')
+          await copyFile(filePath, stagedPptxPath)
 
-        onProgress({
-          stage: 'converting-pdf',
-          message: 'Converting PowerPoint to PDF...',
-          indeterminate: true
-        })
+          onProgress({
+            stage: 'converting-pdf',
+            message: 'Converting PowerPoint to PDF...',
+            indeterminate: true
+          })
 
-        const pdfPath = await this.convertPptxToPdf(lo.path, stagedPptxPath, tempDir, profileDir)
+          pdfPath = await this.convertPptxToPdf(lo.path, stagedPptxPath, tempDir, profileDir)
+          if (cachedPdfPath) {
+            await copyFile(pdfPath, cachedPdfPath).catch(() => undefined)
+          }
+        }
         if (this.canceled) {
           throw new Error('Import canceled by user.')
         }
@@ -572,7 +1203,7 @@ export class PptxImportManager {
           indeterminate: true
         })
 
-        const pngPaths = await this.renderPdfToPngs(pdfPath, tempDir, inspection)
+        const pngPaths = await this.renderPdfToPngs(pdfPath, tempDir, inspection, onProgress)
         if (this.canceled) {
           throw new Error('Import canceled by user.')
         }
@@ -580,33 +1211,56 @@ export class PptxImportManager {
           throw new Error('No slide images could be generated from this presentation.')
         }
 
-        onProgress({
-          stage: 'generating-thumbnails',
-          message: `Generating thumbnails (${pngPaths.length} slides)...`,
-          indeterminate: true
-        })
-
         const slides: PptxPreviewSlide[] = []
+        const failedSlideNumbers: number[] = []
         for (let i = 0; i < pngPaths.length; i++) {
+          if (this.canceled) {
+            throw new Error('Import canceled by user.')
+          }
           const slideNumber = i + 1
+          onProgress({
+            stage: 'generating-thumbnails',
+            message: `Validating & saving slide ${slideNumber} of ${pngPaths.length}...`,
+            indeterminate: false
+          })
+
           const destAsset = join(outAssetsDir, `slide-${slideNumber}.png`)
           const destThumb = join(outThumbsDir, `slide-${slideNumber}.png`)
           await copyFile(pngPaths[i], destAsset)
 
           const img = nativeImage.createFromPath(destAsset)
-          if (!img.isEmpty()) {
-            const thumb = img.resize({ width: THUMB_WIDTH, quality: 'good' })
-            await writeFile(destThumb, thumb.toPNG())
-          } else {
-            await copyFile(destAsset, destThumb)
+          if (img.isEmpty()) {
+            failedSlideNumbers.push(slideNumber)
+            continue
           }
+          if (isLikelyBlankOrBlackImage(img)) {
+            failedSlideNumbers.push(slideNumber)
+          }
+          const thumb = img.resize({ width: THUMB_WIDTH, quality: 'good' })
+          await writeFile(destThumb, thumb.toPNG())
 
           slides.push({
             slideNumber,
             imageUrl: `stage-media://pptx/${presentationId}/${slideNumber}`,
             thumbUrl: `stage-media://pptx-thumb/${presentationId}/${slideNumber}`
           })
+
+          // Yield briefly so the Electron main process stays responsive on large decks.
+          await new Promise<void>((resolve) => setImmediate(resolve))
         }
+
+        if (slides.length === 0) {
+          throw new Error(
+            `All converted slide images failed validation (slides: ${failedSlideNumbers.join(', ')}). Please retry after installing Poppler in Settings → Storage → Optional Dependencies.`
+          )
+        }
+
+        const extraWarnings =
+          failedSlideNumbers.length > 0
+            ? [
+                `Slide(s) ${failedSlideNumbers.join(', ')} appeared blank or failed image validation. You may retry conversion.`
+              ]
+            : []
 
         onProgress({
           stage: 'saving',
@@ -614,14 +1268,15 @@ export class PptxImportManager {
           indeterminate: true
         })
 
-        const meta: ImportedPresentationMeta = {
+        const meta: CachedPresentationMeta = {
           id: presentationId,
           filename: fileName,
           importedAt: Date.now(),
           aspectRatio: inspection.aspectRatio,
           slideCount: slides.length,
-          warnings: inspection.warnings,
-          slides
+          warnings: [...inspection.warnings, ...extraWarnings],
+          slides,
+          ...(sourceSha256 ? { sourceSha256 } : {})
         }
 
         this.catalog.unshift(meta)
@@ -736,9 +1391,11 @@ export class PptxImportManager {
     }
 
     const presXml = await extractZipEntryText(buf, presEntry)
-    const sldSzMatch = presXml.match(/<p:sldSz\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"/)
-    const cx = sldSzMatch ? Number(sldSzMatch[1]) : 12192000
-    const cy = sldSzMatch ? Number(sldSzMatch[2]) : 6858000
+    const sldSzTag = presXml.match(/<p:sldSz\b[^>]*>/)?.[0] ?? ''
+    const cxMatch = sldSzTag.match(/\bcx="(\d+)"/)
+    const cyMatch = sldSzTag.match(/\bcy="(\d+)"/)
+    const cx = cxMatch ? Number(cxMatch[1]) : 12192000
+    const cy = cyMatch ? Number(cyMatch[1]) : 6858000
     const aspect = classifyAspectRatio(cx, cy)
 
     const slideEntries = entries.filter((e) => /^ppt\/slides\/slide\d+\.xml$/.test(e.name))
@@ -1065,7 +1722,8 @@ export class PptxImportManager {
   private async renderPdfToPngs(
     pdfPath: string,
     tempDir: string,
-    inspection: PptxInspection
+    inspection: PptxInspection,
+    onProgress?: (progress: PptxImportProgress) => void
   ): Promise<string[]> {
     const pdftoppmPath = await this.findPoppler()
     if (pdftoppmPath) {
@@ -1089,12 +1747,16 @@ export class PptxImportManager {
                   PATH: [popplerBinDir, process.env.PATH ?? ''].filter(Boolean).join(';')
                 }
               : process.env
-        await execFileAsync(pdftoppmPath, ['-png', '-r', '150', pdfPath, prefix], {
-          timeout: 120_000,
-          maxBuffer: CONVERSION_MAX_BUFFER_BYTES,
-          cwd: popplerBinDir,
-          env
-        })
+        await execFileAsync(
+          pdftoppmPath,
+          ['-png', '-scale-to-x', '1920', '-scale-to-y', '-1', pdfPath, prefix],
+          {
+            timeout: 120_000,
+            maxBuffer: CONVERSION_MAX_BUFFER_BYTES,
+            cwd: popplerBinDir,
+            env
+          }
+        )
         const files = (await readdir(tempDir))
           .filter((f) => /^page-\d+\.png$/i.test(f))
           .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
@@ -1164,7 +1826,10 @@ export class PptxImportManager {
     const win = new BrowserWindow({
       width,
       height,
+      frame: false,
+      useContentSize: true,
       show: false,
+      backgroundColor: '#000000',
       webPreferences: {
         offscreen: true,
         plugins: true,
@@ -1238,16 +1903,36 @@ export class PptxImportManager {
 
         if (this.canceled || win.isDestroyed()) break
 
-        // Brief settle after did-finish-load for PDF plugin rasterization
-        await new Promise((r) => setTimeout(r, 250))
+        onProgress?.({
+          stage: 'rendering-slides',
+          message: `Converting slide ${page} of ${inspection.slideCount}...`,
+          indeterminate: false
+        })
 
-        const img = await withTimeout(
+        // Allow Chromium's PDF plugin sufficient paint time; retry once with a longer
+        // settle delay if capturePage() returns a blank/solid-black frame.
+        await new Promise((r) => setTimeout(r, 450))
+
+        let img = await withTimeout(
           win.webContents.capturePage(),
           CAPTURE_TIMEOUT_MS,
           `Chromium PDF capture (page ${page})`
         )
+        if (isLikelyBlankOrBlackImage(img) && !this.canceled && !win.isDestroyed()) {
+          await new Promise((r) => setTimeout(r, 900))
+          img = await withTimeout(
+            win.webContents.capturePage(),
+            CAPTURE_TIMEOUT_MS,
+            `Chromium PDF capture retry (page ${page})`
+          )
+        }
         if (img.isEmpty()) {
           throw new Error(`Chromium PDF fallback captured an empty image for slide ${page}.`)
+        }
+        if (isLikelyBlankOrBlackImage(img)) {
+          throw new Error(
+            `Slide ${page} rendered completely blank/black in Chromium fallback. Install Poppler in Settings → Storage → Optional Dependencies and retry.`
+          )
         }
         const outPath = join(tempDir, `slide-${page}.png`)
         await writeFile(outPath, img.toPNG())

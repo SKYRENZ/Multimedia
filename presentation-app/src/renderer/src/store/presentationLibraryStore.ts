@@ -101,11 +101,11 @@ export const usePresentationLibraryStore = create<PresentationLibraryStoreState>
   },
 
   markDirty: () => {
-    set((state) => ({
+    set({
       isDirty: true,
-      saveStatus: state.activePresentationId ? 'unsaved' : state.saveStatus,
+      saveStatus: 'unsaved',
       saveError: null
-    }))
+    })
   },
 
   setActivePresentation: (meta) => {

@@ -76,7 +76,11 @@ interface MediaStoreState {
   isImporting: boolean
   notice: string | null
   loadCatalog: () => Promise<void>
-  importMedia: (collectionId?: string | null) => Promise<void>
+  importMedia: (collectionId?: string | null) => Promise<ImportMediaResult | null>
+  importMediaPaths: (
+    filePaths: string[],
+    collectionId?: string | null
+  ) => Promise<ImportMediaResult | null>
   updateAsset: (assetId: string, patch: MediaAssetPatch) => Promise<void>
   deleteAsset: (assetId: string, referencedIds: string[]) => Promise<boolean>
   createCollection: (name: string) => Promise<void>
@@ -116,7 +120,7 @@ export const useMediaStore = create<MediaStoreState>((set, get) => ({
   },
 
   importMedia: async (collectionId?: string | null) => {
-    if (get().isImporting) return
+    if (get().isImporting) return null
     const operationId = crypto.randomUUID().slice(0, 8)
     const debug = import.meta.env.DEV ? useDebugStore.getState() : null
 
@@ -202,6 +206,7 @@ export const useMediaStore = create<MediaStoreState>((set, get) => ({
         })
         void debug.refreshMainSnapshot()
       }
+      return rawResult
     } catch (error) {
       const detail =
         error instanceof Error && error.message
@@ -227,6 +232,33 @@ export const useMediaStore = create<MediaStoreState>((set, get) => ({
       }
 
       set({ isImporting: false, notice: detail })
+      return null
+    }
+  },
+
+  importMediaPaths: async (filePaths: string[], collectionId?: string | null) => {
+    if (get().isImporting || filePaths.length === 0) return null
+    set({ isImporting: true, notice: null })
+    try {
+      const rawResult = await window.api.importMediaPaths(filePaths, collectionId)
+      if (!isValidImportResult(rawResult)) {
+        throw new Error('Invalid media import response received from main process.')
+      }
+      set({
+        assets: rawResult.catalog.assets,
+        collections: rawResult.catalog.collections,
+        storage: rawResult.catalog.storage,
+        isImporting: false,
+        notice: formatImportSummary(rawResult)
+      })
+      return rawResult
+    } catch (error) {
+      const detail =
+        error instanceof Error && error.message
+          ? error.message
+          : 'Unable to import dropped media file(s).'
+      set({ isImporting: false, notice: detail })
+      return null
     }
   },
 

@@ -95,6 +95,7 @@ function OperatorApp(): React.JSX.Element {
   const presentationStatus = useSlideStore((s) => s.presentationStatus)
   const addSlide = useSlideStore((s) => s.addSlide)
   const addSlides = useSlideStore((s) => s.addSlides)
+  const insertSlidesAfterSelected = useSlideStore((s) => s.insertSlidesAfterSelected)
   const replaceSlides = useSlideStore((s) => s.replaceSlides)
   const refreshSongSlides = useSlideStore((s) => s.refreshSongSlides)
   const regenerateSongSlides = useSlideStore((s) => s.regenerateSongSlides)
@@ -303,13 +304,18 @@ function OperatorApp(): React.JSX.Element {
       if (active) setUpdateState(nextUpdate)
     })
 
-    const handleBeforeUnload = (): void => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent): void => {
       void window.api.saveActiveDeck(latestDeckRef.current.slides)
       void flushPendingSaves()
       void flushLibraryPendingSave(
         latestDeckRef.current.slides,
         latestDeckRef.current.presentationStyle ?? undefined
       )
+      const libState = usePresentationLibraryStore.getState()
+      if (libState.isDirty && latestDeckRef.current.slides.length > 0) {
+        e.preventDefault()
+        e.returnValue = ''
+      }
     }
     window.addEventListener('beforeunload', handleBeforeUnload)
 
@@ -624,6 +630,34 @@ function OperatorApp(): React.JSX.Element {
     [slides]
   )
 
+  const handleSaveShortcut = useCallback(
+    async (saveAs: boolean): Promise<void> => {
+      if (saveAs || !activePresentationMeta) {
+        setSaveModalMode(saveAs ? 'save-as' : 'save')
+        return
+      }
+      const res = await saveCurrentPresentation(slides, presentationStyle ?? undefined)
+      if (res.ok) {
+        setSaveNotice(`Saved "${activePresentationMeta.name}"`)
+        setTimeout(() => setSaveNotice(null), 2500)
+      } else if (res.error) {
+        setErrorMessage(res.error)
+      }
+    },
+    [activePresentationMeta, saveCurrentPresentation, slides, presentationStyle]
+  )
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        void handleSaveShortcut(e.shiftKey)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [handleSaveShortcut])
+
   useKeyboardShortcuts({
     enabled: !shortcutsModalOpen && activeView === 'presentation',
     isLive,
@@ -854,8 +888,6 @@ function OperatorApp(): React.JSX.Element {
         canGoPrevious={canGoPrevious}
         canGoNext={canGoNext}
         canGoLive={isLive && selectedSlide !== null}
-        onNewSlide={handleNewSlide}
-        onOpenImportPresentation={() => setImportModalOpen(true)}
         onSelectDisplay={handleSelectDisplay}
         onPrevious={handlePrevious}
         onNext={handleNext}
@@ -1106,6 +1138,7 @@ function OperatorApp(): React.JSX.Element {
         )
       ) : activeView === 'library' ? (
         <PresentationLibraryView
+          onOpenImportPptx={() => setImportModalOpen(true)}
           onOpenPresentation={(record) => {
             if (isLibraryDirty && slides.length > 0 && activePresentationMeta?.id !== record.id) {
               setPendingSwitchAction({ type: 'open', record })
@@ -1308,7 +1341,7 @@ function OperatorApp(): React.JSX.Element {
 
       {pendingSwitchAction && (
         <UnsavedChangesModal
-          presentationName={activePresentationMeta?.name ?? 'Current Presentation'}
+          presentationName={activePresentationMeta?.name ?? 'Untitled Presentation'}
           onCancel={() => setPendingSwitchAction(null)}
           onDiscardAndContinue={() => {
             const action = pendingSwitchAction
@@ -1362,8 +1395,10 @@ function OperatorApp(): React.JSX.Element {
         onConfirmImport={(importedSlides, mode) => {
           if (mode === 'new') {
             replaceSlides(importedSlides)
+            setActivePresentation(null)
           } else {
-            addSlides(importedSlides)
+            insertSlidesAfterSelected(importedSlides)
+            usePresentationLibraryStore.getState().markDirty()
           }
           setActiveView('presentation')
         }}

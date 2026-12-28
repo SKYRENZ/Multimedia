@@ -3,34 +3,34 @@ import type { Slide } from '@shared/types'
 const THUMB_W = 320
 const THUMB_H = 180
 
-async function loadImage(
-  src: string
-): Promise<{ img: HTMLImageElement; objectUrl: string | null } | null> {
-  try {
-    const res = await fetch(src)
-    if (!res.ok) return null
-    const blob = await res.blob()
-    const objectUrl = URL.createObjectURL(blob)
-    return await new Promise((resolve) => {
-      const img = new Image()
-      const timer = window.setTimeout(() => {
-        URL.revokeObjectURL(objectUrl)
-        resolve(null)
-      }, 2000)
-      img.onload = () => {
-        window.clearTimeout(timer)
-        resolve({ img, objectUrl })
-      }
-      img.onerror = () => {
-        window.clearTimeout(timer)
-        URL.revokeObjectURL(objectUrl)
-        resolve(null)
-      }
-      img.src = objectUrl
-    })
-  } catch {
-    return null
+async function loadImageDirect(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image()
+    const timer = window.setTimeout(() => {
+      img.onload = null
+      img.onerror = null
+      resolve(null)
+    }, 3500)
+    img.onload = () => {
+      window.clearTimeout(timer)
+      resolve(img.naturalWidth > 0 && img.naturalHeight > 0 ? img : null)
+    }
+    img.onerror = () => {
+      window.clearTimeout(timer)
+      resolve(null)
+    }
+    // Load directly via <img> so Electron's CSP img-src (stage-media:) is respected
+    // instead of fetch() which is blocked by connect-src.
+    img.src = src
+  })
+}
+
+async function loadImageWithFallback(sources: string[]): Promise<HTMLImageElement | null> {
+  for (const src of sources) {
+    const img = await loadImageDirect(src)
+    if (img) return img
   }
+  return null
 }
 
 /**
@@ -53,44 +53,43 @@ export async function generateSlideThumbnailDataUrl(
   ctx.fillRect(0, 0, THUMB_W, THUMB_H)
 
   // 2. Background image / video thumbnail / PPTX slide thumbnail
-  let mediaUrl: string | null = null
+  const mediaCandidates: string[] = []
   if (slide.type === 'blank' && slide.pptxSource) {
-    mediaUrl = `stage-media://pptx-thumb/${slide.pptxSource.presentationId}/${slide.pptxSource.slideNumber}`
+    mediaCandidates.push(
+      `stage-media://pptx-thumb/${slide.pptxSource.presentationId}/${slide.pptxSource.slideNumber}`,
+      `stage-media://pptx/${slide.pptxSource.presentationId}/${slide.pptxSource.slideNumber}`
+    )
   } else if (
     (slide.background.type === 'image' || slide.background.type === 'video') &&
     slide.background.imageAssetId
   ) {
-    mediaUrl = `stage-media://thumb/${slide.background.imageAssetId}`
+    mediaCandidates.push(`stage-media://thumb/${slide.background.imageAssetId}`)
+    if (slide.background.type === 'image') {
+      mediaCandidates.push(`stage-media://asset/${slide.background.imageAssetId}`)
+    }
   }
 
-  if (mediaUrl) {
-    const loaded = await loadImage(mediaUrl)
-    if (loaded) {
-      const { img, objectUrl } = loaded
-      try {
-        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-          ctx.save()
-          ctx.globalAlpha = Math.max(0, Math.min(1, slide.background.imageOpacity / 100))
+  if (mediaCandidates.length > 0) {
+    const img = await loadImageWithFallback(mediaCandidates)
+    if (img) {
+      ctx.save()
+      ctx.globalAlpha = Math.max(0, Math.min(1, slide.background.imageOpacity / 100))
 
-          const fit = slide.type === 'blank' && slide.pptxSource ? 'contain' : slide.background.fit
-          if (fit === 'stretch') {
-            ctx.drawImage(img, 0, 0, THUMB_W, THUMB_H)
-          } else {
-            const scale =
-              fit === 'contain'
-                ? Math.min(THUMB_W / img.naturalWidth, THUMB_H / img.naturalHeight)
-                : Math.max(THUMB_W / img.naturalWidth, THUMB_H / img.naturalHeight)
-            const dw = img.naturalWidth * scale
-            const dh = img.naturalHeight * scale
-            const dx = (THUMB_W - dw) / 2
-            const dy = (THUMB_H - dh) / 2
-            ctx.drawImage(img, dx, dy, dw, dh)
-          }
-          ctx.restore()
-        }
-      } finally {
-        if (objectUrl) URL.revokeObjectURL(objectUrl)
+      const fit = slide.type === 'blank' && slide.pptxSource ? 'contain' : slide.background.fit
+      if (fit === 'stretch') {
+        ctx.drawImage(img, 0, 0, THUMB_W, THUMB_H)
+      } else {
+        const scale =
+          fit === 'contain'
+            ? Math.min(THUMB_W / img.naturalWidth, THUMB_H / img.naturalHeight)
+            : Math.max(THUMB_W / img.naturalWidth, THUMB_H / img.naturalHeight)
+        const dw = img.naturalWidth * scale
+        const dh = img.naturalHeight * scale
+        const dx = (THUMB_W - dw) / 2
+        const dy = (THUMB_H - dh) / 2
+        ctx.drawImage(img, dx, dy, dw, dh)
       }
+      ctx.restore()
     }
   }
 

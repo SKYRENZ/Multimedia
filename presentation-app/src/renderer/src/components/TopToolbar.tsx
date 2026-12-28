@@ -4,8 +4,7 @@ import type {
   OutputMode,
   PresentationSaveStatus,
   SettingsTabId,
-  ShortcutMap,
-  SlideType
+  ShortcutMap
 } from '@shared/types'
 import { formatShortcutCode } from '../hooks/useKeyboardShortcuts'
 import selahLogo from '../assets/selah-logo.png'
@@ -40,8 +39,6 @@ interface TopToolbarProps {
   canGoPrevious: boolean
   canGoNext: boolean
   canGoLive: boolean
-  onNewSlide: (type: SlideType) => void
-  onOpenImportPresentation: () => void
   onSelectDisplay: (displayId: number) => void
   onPrevious: () => void
   onNext: () => void
@@ -75,8 +72,6 @@ export function TopToolbar({
   canGoPrevious,
   canGoNext,
   canGoLive,
-  onNewSlide,
-  onOpenImportPresentation,
   onSelectDisplay,
   onPrevious,
   onNext,
@@ -95,12 +90,10 @@ export function TopToolbar({
     typeof window !== 'undefined' ? window.innerWidth : 1280
   )
 
-  const [menuOpen, setMenuOpen] = useState(false)
   const [navOverflowOpen, setNavOverflowOpen] = useState(false)
   const [outputMenuOpen, setOutputMenuOpen] = useState(false)
   const [utilityMenuOpen, setUtilityMenuOpen] = useState(false)
 
-  const menuRef = useRef<HTMLDivElement | null>(null)
   const navOverflowRef = useRef<HTMLDivElement | null>(null)
   const outputMenuRef = useRef<HTMLDivElement | null>(null)
   const utilityRef = useRef<HTMLDivElement | null>(null)
@@ -121,11 +114,10 @@ export function TopToolbar({
   }, [])
 
   useEffect(() => {
-    if (!menuOpen && !navOverflowOpen && !outputMenuOpen && !utilityMenuOpen) return
+    if (!navOverflowOpen && !outputMenuOpen && !utilityMenuOpen) return
 
     const handleMouseDown = (e: MouseEvent): void => {
       const target = e.target as Node
-      if (menuRef.current && !menuRef.current.contains(target)) setMenuOpen(false)
       if (navOverflowRef.current && !navOverflowRef.current.contains(target)) {
         setNavOverflowOpen(false)
       }
@@ -136,7 +128,6 @@ export function TopToolbar({
     }
     const handleKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
-        setMenuOpen(false)
         setNavOverflowOpen(false)
         setOutputMenuOpen(false)
         setUtilityMenuOpen(false)
@@ -149,12 +140,7 @@ export function TopToolbar({
       window.removeEventListener('mousedown', handleMouseDown)
       window.removeEventListener('keydown', handleKeyDown)
     }
-  }, [menuOpen, navOverflowOpen, outputMenuOpen, utilityMenuOpen])
-
-  const handleCreate = (type: SlideType): void => {
-    setMenuOpen(false)
-    onNewSlide(type)
-  }
+  }, [navOverflowOpen, outputMenuOpen, utilityMenuOpen])
 
   // Adaptive breakpoints derived from actual header container width
   const navMode: 'full' | 'overflow' | 'compact' =
@@ -162,7 +148,6 @@ export function TopToolbar({
   const showFullNavText = headerWidth >= 1180
   const showInlineOutputModes = headerWidth >= 1120
   const showBrandText = headerWidth >= 1380
-  const showSaveBadge = headerWidth >= 1520
   const useCompactButtons = headerWidth < 1160
 
   const visibleNavItems = navMode === 'full' ? NAV_ITEMS : NAV_ITEMS.slice(0, 4)
@@ -335,74 +320,13 @@ export function TopToolbar({
               </button>
             </div>
 
-            <div ref={menuRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setMenuOpen((prev) => !prev)}
-                aria-expanded={menuOpen}
-                aria-haspopup="menu"
-                title="Add slide or import presentation"
-                aria-label="Add slide or import presentation"
-                className="selah-btn"
-              >
-                <span>{useCompactButtons ? '+ Slide' : '+ Slide ▾'}</span>
-              </button>
-
-              {menuOpen && (
-                <div
-                  role="menu"
-                  className="absolute top-full left-0 z-50 mt-1.5 w-48 rounded-md border border-zinc-700 bg-zinc-900 py-1 shadow-xl"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => handleCreate('blank')}
-                    className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
-                  >
-                    Blank Slide
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => handleCreate('text')}
-                    className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
-                  >
-                    Text Slide
-                  </button>
-                  <div className="my-1 border-t border-zinc-800" />
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      onSaveAsPresentation()
-                    }}
-                    className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
-                  >
-                    Save Presentation As...
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      onOpenImportPresentation()
-                    }}
-                    className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-sky-300 hover:bg-zinc-800"
-                  >
-                    Import Presentation (.pptx)
-                  </button>
-                </div>
-              )}
-            </div>
-
             <button
               type="button"
               onClick={onSavePresentation}
               title={
                 activePresentationName
-                  ? `Save "${activePresentationName}"`
-                  : 'Save Presentation to Library'
+                  ? `Save "${activePresentationName}" (Ctrl/Cmd+S)`
+                  : 'Save Presentation to Library (Ctrl/Cmd+S)'
               }
               aria-label="Save presentation"
               className="selah-btn"
@@ -410,38 +334,53 @@ export function TopToolbar({
               Save
             </button>
 
-            {showSaveBadge && activePresentationName && (
-              <span
-                className={`inline-flex items-center gap-1.5 rounded px-2 py-1 text-[11px] ${
-                  saveStatus === 'failed'
-                    ? 'bg-rose-950/60 text-rose-300'
-                    : saveStatus === 'unsaved'
-                      ? 'bg-amber-950/50 text-amber-300'
-                      : 'bg-zinc-800/80 text-zinc-300'
-                }`}
-              >
-                <span className="max-w-[120px] truncate font-medium">{activePresentationName}</span>
-                <span className="text-zinc-500">·</span>
-                <span>
-                  {saveStatus === 'saving'
+            <span
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-[11px] ${
+                saveStatus === 'failed'
+                  ? 'bg-rose-950/60 text-rose-300'
+                  : !activePresentationName || saveStatus === 'unsaved'
+                    ? 'bg-amber-950/50 text-amber-300'
+                    : 'bg-zinc-800/80 text-zinc-300'
+              }`}
+              title={
+                activePresentationName
+                  ? `${activePresentationName} — ${
+                      saveStatus === 'saving'
+                        ? 'Saving...'
+                        : saveStatus === 'unsaved'
+                          ? 'Unsaved Changes'
+                          : saveStatus === 'failed'
+                            ? 'Save Failed'
+                            : 'Saved'
+                    }`
+                  : 'Untitled Presentation — Unsaved'
+              }
+            >
+              <span className="max-w-[140px] truncate font-medium">
+                {activePresentationName ?? 'Untitled Presentation'}
+              </span>
+              <span className="text-zinc-500">·</span>
+              <span className="whitespace-nowrap">
+                {!activePresentationName
+                  ? 'Unsaved'
+                  : saveStatus === 'saving'
                     ? 'Saving...'
                     : saveStatus === 'unsaved'
-                      ? 'Unsaved'
+                      ? 'Unsaved Changes'
                       : saveStatus === 'failed'
                         ? 'Failed'
                         : 'Saved'}
-                </span>
-                {saveStatus === 'failed' && (
-                  <button
-                    type="button"
-                    onClick={onRetrySavePresentation}
-                    className="cursor-pointer underline hover:text-white"
-                  >
-                    Retry
-                  </button>
-                )}
               </span>
-            )}
+              {saveStatus === 'failed' && activePresentationName && (
+                <button
+                  type="button"
+                  onClick={onRetrySavePresentation}
+                  className="cursor-pointer underline hover:text-white"
+                >
+                  Retry
+                </button>
+              )}
+            </span>
           </div>
         )}
       </div>
@@ -677,6 +616,18 @@ export function TopToolbar({
               role="menu"
               className="absolute top-full right-0 z-50 mt-1.5 w-52 rounded-md border border-zinc-700 bg-zinc-900 py-1 shadow-2xl"
             >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setUtilityMenuOpen(false)
+                  onSaveAsPresentation()
+                }}
+                className="flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+              >
+                Save Presentation As...
+              </button>
+              <div className="my-1 border-t border-zinc-800" />
               <button
                 type="button"
                 role="menuitem"

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Slide, SlideType } from '@shared/types'
 import { SlideRenderer } from './SlideRenderer'
@@ -18,6 +18,8 @@ interface ContextMenuState {
   x: number
   y: number
 }
+
+let persistedSidebarScrollTop = 0
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
@@ -194,6 +196,7 @@ export function SlideSidebar({
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null)
   const listContainerRef = useRef<HTMLDivElement | null>(null)
+  const prevSelectedSlideIdRef = useRef<string | null>(selectedSlideId)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const confirmDialogRef = useRef<HTMLDivElement | null>(null)
   const songs = useSongStore((s) => s.songs)
@@ -229,15 +232,28 @@ export function SlideSidebar({
   const selectedIdSet = useMemo(() => new Set(effectiveSelectedIds), [effectiveSelectedIds])
   const multiSelectedCount = effectiveSelectedIds.length
 
+  // Restore manual scroll position across Editor/Live mode switches.
+  useLayoutEffect(() => {
+    if (collapsed || !listContainerRef.current) return
+    listContainerRef.current.scrollTop = persistedSidebarScrollTop
+  }, [collapsed])
+
+  // Auto-scroll only when the user intentionally changes selectedSlideId (Preview).
+  // Never scroll in response to liveSlideId changes or initial mount/remount.
   useEffect(() => {
-    const targetId = liveSlideId ?? selectedSlideId
-    if (!targetId || collapsed || !listContainerRef.current) return
-    const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(targetId) : targetId
+    const prevSelectedId = prevSelectedSlideIdRef.current
+    prevSelectedSlideIdRef.current = selectedSlideId
+    if (!selectedSlideId || prevSelectedId === null || prevSelectedId === selectedSlideId) {
+      return
+    }
+    if (collapsed || !listContainerRef.current) return
+    const escaped =
+      typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(selectedSlideId) : selectedSlideId
     const el = listContainerRef.current.querySelector(`[data-slide-id="${escaped}"]`)
     if (el && typeof el.scrollIntoView === 'function') {
       el.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
     }
-  }, [liveSlideId, selectedSlideId, collapsed])
+  }, [selectedSlideId, collapsed])
 
   useEffect(() => {
     if (!contextMenu) return
@@ -461,10 +477,10 @@ export function SlideSidebar({
             <button
               type="button"
               onClick={() => onNewSlide('text')}
-              title="Add New Text Slide"
+              title="Add New Slide"
               className="cursor-pointer rounded border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700"
             >
-              + Add
+              + Add Slide
             </button>
           )}
           {onToggleCollapse && (
@@ -503,6 +519,9 @@ export function SlideSidebar({
         aria-label="Slides"
         tabIndex={-1}
         onKeyDown={handleSidebarKeyDown}
+        onScroll={(e) => {
+          persistedSidebarScrollTop = e.currentTarget.scrollTop
+        }}
         className="flex-1 space-y-2.5 overflow-y-auto p-3 focus:outline-none"
         onDragLeave={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {

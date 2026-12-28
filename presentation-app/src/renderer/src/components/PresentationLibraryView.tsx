@@ -17,6 +17,7 @@ interface PresentationLibraryViewProps {
   onOpenPresentation: (record: SavedPresentationRecord) => void
   onCreateNewPresentation: () => void
   onSaveCurrentPresentation: () => void
+  onOpenImportPptx?: () => void
 }
 
 function formatDate(ts: number): string {
@@ -30,7 +31,8 @@ function formatDate(ts: number): string {
 export function PresentationLibraryView({
   onOpenPresentation,
   onCreateNewPresentation,
-  onSaveCurrentPresentation
+  onSaveCurrentPresentation,
+  onOpenImportPptx
 }: PresentationLibraryViewProps): React.JSX.Element {
   const status = usePresentationLibraryStore((s) => s.status)
   const presentations = usePresentationLibraryStore((s) => s.presentations)
@@ -201,6 +203,15 @@ export function PresentationLibraryView({
           >
             Import (.selahdeck)
           </button>
+          {onOpenImportPptx && (
+            <button
+              type="button"
+              onClick={onOpenImportPptx}
+              className="w-full cursor-pointer rounded-md border border-amber-500/40 bg-amber-600/15 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-600/25"
+            >
+              + Import PPTX
+            </button>
+          )}
         </div>
 
         <div className="space-y-0.5">

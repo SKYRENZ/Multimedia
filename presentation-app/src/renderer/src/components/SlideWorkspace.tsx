@@ -1,11 +1,13 @@
 import { useState } from 'react'
-import type { Slide, SlideType } from '@shared/types'
+import type { MediaAsset, Slide, SlideType } from '@shared/types'
 import { LOGICAL_SLIDE_HEIGHT, LOGICAL_SLIDE_WIDTH, SlideRenderer } from './SlideRenderer'
 import { SlideCanvasOverlay } from './SlideCanvasOverlay'
 import { CanvasToolbar } from './CanvasToolbar'
+import { BulkImageImportModal } from './BulkImageImportModal'
 import { useSlideStore, type CanvasZoomMode } from '../store/slideStore'
 import { useMediaStore } from '../store/mediaStore'
 import { useThemeStore } from '../store/themeStore'
+import { SELAH_MEDIA_DRAG_TYPE } from './InspectorMediaTab'
 
 interface SlideWorkspaceProps {
   selectedSlide: Slide | null
@@ -34,6 +36,13 @@ export function SlideWorkspace({
 }: SlideWorkspaceProps): React.JSX.Element {
   const [fitScale, setFitScale] = useState(0.5)
   const [showSafeGuides, setShowSafeGuides] = useState(true)
+  const [isDragOverCanvas, setIsDragOverCanvas] = useState(false)
+  const [dropNotice, setDropNotice] = useState<string | null>(null)
+  const [bulkImportState, setBulkImportState] = useState<{
+    assets: MediaAsset[]
+    warnings: string[]
+    skippedCount: number
+  } | null>(null)
 
   const selectedElementIds = useSlideStore((s) => s.selectedElementIds)
   const editingElementId = useSlideStore((s) => s.editingElementId)
@@ -66,7 +75,92 @@ export function SlideWorkspace({
   const resetElementPosition = useSlideStore((s) => s.resetElementPosition)
 
   const mediaAssets = useMediaStore((s) => s.assets)
+  const isImportingMedia = useMediaStore((s) => s.isImporting)
+  const importMediaPaths = useMediaStore((s) => s.importMediaPaths)
   const imageAssets = mediaAssets.filter((a) => a.kind === 'image')
+
+  const handleCanvasDragOver = (e: React.DragEvent<HTMLDivElement>): void => {
+    if (!selectedSlide) return
+    const hasFiles = e.dataTransfer.types.includes('Files')
+    const hasSelahMedia = e.dataTransfer.types.includes(SELAH_MEDIA_DRAG_TYPE)
+    if (!hasFiles && !hasSelahMedia) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+    if (!isDragOverCanvas) setIsDragOverCanvas(true)
+  }
+
+  const handleCanvasDragLeave = (e: React.DragEvent<HTMLDivElement>): void => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsDragOverCanvas(false)
+    }
+  }
+
+  const handleCanvasDrop = async (e: React.DragEvent<HTMLDivElement>): Promise<void> => {
+    e.preventDefault()
+    setIsDragOverCanvas(false)
+    if (!selectedSlide) return
+    setDropNotice(null)
+
+    // 1. Existing asset dragged from the right-sidebar Media tab
+    const selahAssetId = e.dataTransfer.getData(SELAH_MEDIA_DRAG_TYPE)
+    if (selahAssetId) {
+      const asset = useMediaStore.getState().assets.find((a) => a.id === selahAssetId)
+      if (asset?.kind === 'image') {
+        addImageElement(selectedSlide.id, asset)
+      }
+      return
+    }
+
+    // 2. Local image file(s) dragged from Windows Explorer / macOS Finder
+    const files = Array.from(e.dataTransfer.files)
+    if (files.length === 0) return
+
+    const paths: string[] = []
+    for (const file of files) {
+      try {
+        const p = window.api.getPathForFile(file)
+        if (p) paths.push(p)
+      } catch {
+        // Ignore files without a host filesystem path
+      }
+    }
+
+    if (paths.length === 0) {
+      setDropNotice('Could not read dropped file path(s). Use + Import in the Media tab instead.')
+      return
+    }
+
+    const result = await importMediaPaths(paths)
+    if (!result) return
+
+    const candidates = [
+      ...result.importedAssets,
+      ...result.skippedAssets
+        .map((s) => result.catalog.assets.find((a) => a.id === s.existingAssetId))
+        .filter((a): a is NonNullable<typeof a> => Boolean(a))
+    ]
+    const imageCandidates = candidates.filter((a) => a.kind === 'image')
+    if (imageCandidates.length > 1) {
+      setBulkImportState({
+        assets: imageCandidates,
+        warnings: result.errors,
+        skippedCount: result.skippedAssets.length
+      })
+      return
+    }
+    for (const imgAsset of imageCandidates) {
+      addImageElement(selectedSlide.id, imgAsset)
+    }
+
+    const videoCount = candidates.filter((a) => a.kind === 'video').length
+    if (videoCount > 0 && imageCandidates.length === 0) {
+      setDropNotice(
+        'Video imported to Media Library. Videos can be applied as slide backgrounds from the Media tab.'
+      )
+    } else if (result.errors.length > 0) {
+      setDropNotice(result.errors.slice(0, 2).join(' '))
+    }
+  }
 
   const activeScale = canvasZoom === 'fit' ? fitScale : canvasZoom
   const elements = selectedSlide?.elements ?? []
@@ -299,7 +393,14 @@ export function SlideWorkspace({
                 </span>
               </div>
 
-              <div className="relative overflow-hidden rounded-md border border-sky-500/50 shadow-2xl">
+              <div
+                onDragOver={handleCanvasDragOver}
+                onDragLeave={handleCanvasDragLeave}
+                onDrop={(e) => void handleCanvasDrop(e)}
+                className={`relative overflow-hidden rounded-md border shadow-2xl transition-colors ${
+                  isDragOverCanvas ? 'border-sky-400 ring-2 ring-sky-400/70' : 'border-sky-500/50'
+                }`}
+              >
                 <SlideRenderer
                   slide={selectedSlide}
                   mode="preview"
@@ -326,34 +427,59 @@ export function SlideWorkspace({
                     updateElementsBatch(selectedSlide.id, updates, recordHistory)
                   }
                 />
+                {(isDragOverCanvas || isImportingMedia) && (
+                  <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-sky-950/60 backdrop-blur-[1px]">
+                    <div className="rounded-lg border border-sky-400/60 bg-zinc-950/90 px-4 py-2.5 text-xs font-semibold text-sky-200 shadow-lg">
+                      {isImportingMedia
+                        ? 'Importing image into Media Library...'
+                        : 'Drop image to import & insert onto slide'}
+                    </div>
+                  </div>
+                )}
               </div>
+              {dropNotice && (
+                <div className="mt-2 flex items-center justify-between rounded border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
+                  <span>{dropNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setDropNotice(null)}
+                    className="ml-3 cursor-pointer text-amber-300 hover:text-amber-100"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="flex w-full max-w-2xl flex-col items-center justify-center rounded-lg border border-dashed border-zinc-800 bg-zinc-900/30 p-12 text-center">
               <p className="text-sm font-medium text-zinc-300">Start by adding your first slide.</p>
               <p className="mt-1 text-xs text-zinc-500">
-                Create a blank or text slide to preview it here and present it to an output monitor.
+                Add a slide to preview it here and present it to an output monitor.
               </p>
               <div className="mt-4 flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => onNewSlide('blank')}
-                  className="cursor-pointer rounded-md border border-zinc-700 bg-zinc-800 px-3.5 py-1.5 text-xs font-medium text-zinc-100 hover:bg-zinc-700"
-                >
-                  + Blank Slide
-                </button>
-                <button
-                  type="button"
                   onClick={() => onNewSlide('text')}
-                  className="cursor-pointer rounded-md border border-sky-500/40 bg-sky-600/90 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
+                  className="cursor-pointer rounded-md border border-sky-500/40 bg-sky-600/90 px-4 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
                 >
-                  + Text Slide
+                  + Add Slide
                 </button>
               </div>
             </div>
           )}
         </div>
       </div>
+
+      {bulkImportState && (
+        <BulkImageImportModal
+          isOpen
+          assets={bulkImportState.assets}
+          warnings={bulkImportState.warnings}
+          skippedCount={bulkImportState.skippedCount}
+          onClose={() => setBulkImportState(null)}
+          onCompleted={(summary) => setDropNotice(summary)}
+        />
+      )}
     </section>
   )
 }

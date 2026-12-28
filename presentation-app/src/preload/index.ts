@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import { IPC_CHANNELS, type PresentationApi } from '../shared/ipc'
 import type {
   AppSettings,
@@ -95,12 +95,20 @@ const api: PresentationApi = {
 
   importPptxPreview: () => ipcRenderer.invoke(IPC_CHANNELS.PPTX_PREVIEW_IMPORT),
 
+  importPptxEditable: () => ipcRenderer.invoke(IPC_CHANNELS.PPTX_EXTRACT_EDITABLE),
+
   getPptxConverterStatus: () => ipcRenderer.invoke(IPC_CHANNELS.PPTX_CONVERTER_STATUS),
 
   cancelPptxImport: () => ipcRenderer.invoke(IPC_CHANNELS.PPTX_CANCEL_IMPORT),
 
   discardPptxPreview: (presentationId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.PPTX_DISCARD_PREVIEW, presentationId),
+
+  removePptxCache: (presentationId: string, activePptxIds?: string[]) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PPTX_REMOVE_CACHE, presentationId, activePptxIds ?? []),
+
+  clearUnusedPptxCache: (activePptxIds?: string[]) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PPTX_CLEAR_UNUSED_CACHE, activePptxIds ?? []),
 
   listImportedPresentations: () => ipcRenderer.invoke(IPC_CHANNELS.PPTX_LIST_IMPORTED),
 
@@ -195,6 +203,11 @@ const api: PresentationApi = {
 
   importMediaAssets: (collectionId?: string | null) =>
     ipcRenderer.invoke(IPC_CHANNELS.MEDIA_IMPORT, collectionId),
+
+  importMediaPaths: (filePaths: string[], collectionId?: string | null) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MEDIA_IMPORT_PATHS, filePaths, collectionId),
+
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
 
   updateMediaAsset: (assetId: string, patch: MediaAssetPatch) =>
     ipcRenderer.invoke(IPC_CHANNELS.MEDIA_UPDATE_ASSET, assetId, patch),
@@ -308,6 +321,8 @@ const api: PresentationApi = {
         validateDependencies: () => ipcRenderer.invoke(IPC_CHANNELS.COMPAT_VALIDATE_DEPS),
         repairDependencyLockfile: () => ipcRenderer.invoke(IPC_CHANNELS.COMPAT_REPAIR_LOCKFILE),
         openCiResults: () => ipcRenderer.invoke(IPC_CHANNELS.COMPAT_OPEN_CI_RESULTS),
+        testPptxConversion: (params: { slideNumber: number; filePath?: string | null }) =>
+          ipcRenderer.invoke(IPC_CHANNELS.PPTX_TEST_CONVERSION, params),
         getTroubleshootingConfig: () => ipcRenderer.invoke(IPC_CHANNELS.TROUBLESHOOTING_GET_CONFIG),
         setTroubleshootingConfig: (patch: Partial<PresentationTroubleshootingConfig>) =>
           ipcRenderer.invoke(IPC_CHANNELS.TROUBLESHOOTING_SET_CONFIG, patch),

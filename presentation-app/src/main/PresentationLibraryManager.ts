@@ -467,6 +467,26 @@ export class PresentationLibraryManager {
     })
   }
 
+  public async getAllReferencedPptxIds(): Promise<string[]> {
+    const referenced = new Set<string>()
+    for (const meta of this.presentations) {
+      try {
+        const raw = await readFile(join(this.decksDir, meta.id, 'presentation.json'), 'utf-8')
+        const parsed = JSON.parse(raw) as { slides?: Slide[] }
+        if (Array.isArray(parsed.slides)) {
+          for (const slide of parsed.slides) {
+            if (slide.type === 'blank' && slide.pptxSource?.presentationId) {
+              referenced.add(slide.pptxSource.presentationId)
+            }
+          }
+        }
+      } catch {
+        // Ignore unreadable deck files
+      }
+    }
+    return Array.from(referenced)
+  }
+
   public async getAllReferencedMediaIds(): Promise<string[]> {
     const referenced = new Set<string>()
     for (const meta of this.presentations) {
