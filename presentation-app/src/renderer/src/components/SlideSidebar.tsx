@@ -459,28 +459,30 @@ export function SlideSidebar({
   }
 
   const contextIsMulti = (contextMenu?.targetIds.length ?? 0) > 1
+  const addSlideLabel = width >= 250 ? '+ Add Slide' : width >= 200 ? '+ Add' : '+'
 
   return (
     <aside
       style={{ width: `${width}px` }}
       className="flex shrink-0 flex-col border-r border-zinc-800 bg-zinc-900/70"
     >
-      <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-2">
-        <div className="flex items-center gap-1.5">
-          <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+      <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-3 py-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-xs font-semibold uppercase tracking-wider text-zinc-400">
             Slides
           </span>
-          <span className="text-[11px] text-zinc-500">({slides.length})</span>
+          <span className="shrink-0 text-[11px] text-zinc-500">({slides.length})</span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           {onNewSlide && (
             <button
               type="button"
               onClick={() => onNewSlide('text')}
               title="Add New Slide"
-              className="cursor-pointer rounded border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700"
+              aria-label="Add New Slide"
+              className="shrink-0 cursor-pointer rounded border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-zinc-200 hover:bg-zinc-700"
             >
-              + Add Slide
+              {addSlideLabel}
             </button>
           )}
           {onToggleCollapse && (
@@ -489,7 +491,7 @@ export function SlideSidebar({
               onClick={onToggleCollapse}
               title="Collapse Slides Sidebar"
               aria-label="Collapse Slides Sidebar"
-              className="cursor-pointer rounded px-1.5 py-0.5 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+              className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
             >
               &lt;
             </button>

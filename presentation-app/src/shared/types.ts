@@ -45,7 +45,7 @@ export type ShapeType = 'rectangle' | 'rounded-rectangle' | 'ellipse' | 'line'
 
 export interface SlideElementBase {
   id: string
-  type: 'text' | 'image' | 'shape'
+  type: 'text' | 'image' | 'shape' | 'timer'
   name: string
   x: number
   y: number
@@ -89,7 +89,22 @@ export interface ShapeSlideElement extends SlideElementBase {
   borderRadius: number
 }
 
-export type SlideElement = TextSlideElement | ImageSlideElement | ShapeSlideElement
+export interface TimerSlideElement extends SlideElementBase {
+  type: 'timer'
+  durationSeconds: number
+  showHours: boolean
+  autoStartOnLive: boolean
+  fontFamily: FontFamily
+  fontSize: number
+  fontWeight: FontWeight
+  textColor: string
+  horizontalAlign: HorizontalAlign
+  verticalAlign: VerticalAlign
+  textShadow: boolean
+}
+
+export type SlideElement =
+  TextSlideElement | ImageSlideElement | ShapeSlideElement | TimerSlideElement
 
 export interface BlankSlide {
   id: string
@@ -137,6 +152,22 @@ export interface SlideTemplate {
   updatedAt: number
 }
 
+export interface CountdownTimerConfig {
+  enabled: boolean
+  durationSeconds: number
+  showHours: boolean
+  autoStartOnLive: boolean
+}
+
+export type CountdownTimerAction = 'start' | 'pause' | 'resume' | 'reset'
+
+export interface CountdownTimerRuntime {
+  slideId: string
+  status: 'stopped' | 'running' | 'paused'
+  remainingMs: number
+  updatedAt: number
+}
+
 export interface TextSlide {
   id: string
   type: 'text'
@@ -160,6 +191,7 @@ export interface TextSlide {
   transition?: SlideTransition
   elements?: SlideElement[]
   source?: SongSlideSource
+  timer?: CountdownTimerConfig
 }
 
 export interface BibleSlide {
@@ -733,6 +765,20 @@ export interface OptionalDependencyActionResult {
   snapshot: OptionalDependenciesSnapshot
 }
 
+export interface StagePrompt {
+  id: string
+  message: string
+  sentAt: number
+  /** Optional epoch ms when the prompt auto-dismisses. Null/undefined means manual dismiss only. */
+  expiresAt: number | null
+}
+
+export interface SetStagePromptPayload {
+  message: string
+  /** Optional auto-dismiss duration in seconds (0 or null = stay until cleared). */
+  autoDismissSeconds?: number | null
+}
+
 export interface StageDisplaySyncPayload {
   nextSlide: Slide | null
   currentReference: string | null
@@ -743,6 +789,7 @@ export interface StageDisplayState {
   nextSlide: Slide | null
   currentReference: string | null
   clearBackgroundColor: string
+  prompt: StagePrompt | null
 }
 
 export interface PresentationState {
@@ -756,6 +803,7 @@ export interface PresentationState {
   disconnectedWarning: string | null
   clearBackgroundColor: string
   revision: number
+  timerRuntime?: CountdownTimerRuntime | null
 }
 
 export interface StartPresentationPayload {

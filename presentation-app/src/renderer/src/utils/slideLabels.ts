@@ -88,6 +88,10 @@ export function getSlideDisplayLabel(slide: Slide, songs?: Song[]): string {
     return slide.referenceLabel ? `Scripture · ${slide.referenceLabel}` : 'Scripture'
   }
 
+  if (slide.type === 'text' && slide.timer?.enabled) {
+    return 'Countdown Timer'
+  }
+
   if (slide.type === 'text') {
     return 'Text'
   }
@@ -103,6 +107,10 @@ export function getSlideContentPreview(slide: Slide, maxLength = 72): string {
   if (slide.type === 'bible') {
     const clean = `${slide.referenceLabel} — ${slide.text}`.replace(/\s+/g, ' ').trim()
     return clean.length > maxLength ? `${clean.slice(0, maxLength - 1)}…` : clean
+  }
+
+  if (slide.type === 'text' && slide.timer?.enabled) {
+    return slide.text || 'Countdown Timer'
   }
 
   if (slide.type === 'text') {

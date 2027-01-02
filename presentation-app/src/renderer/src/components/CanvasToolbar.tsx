@@ -14,6 +14,7 @@ interface CanvasToolbarProps {
   onAddText: () => void
   onAddImage: (asset: MediaAsset) => void
   onAddShape: (shapeType: ShapeType) => void
+  onAddTimer: () => void
   onDuplicate: () => void
   onDelete: () => void
   onUndo: () => void
@@ -35,6 +36,7 @@ export function CanvasToolbar({
   onAddText,
   onAddImage,
   onAddShape,
+  onAddTimer,
   onDuplicate,
   onDelete,
   onUndo,
@@ -97,6 +99,17 @@ export function CanvasToolbar({
                   >
                     <span>Shape</span>
                     <span className="text-[10px] text-zinc-500">▸</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onAddTimer()
+                      setAddMenuOpen(false)
+                    }}
+                    className="flex w-full cursor-pointer items-center justify-between rounded px-2.5 py-1.5 text-left text-xs text-zinc-100 hover:bg-zinc-800"
+                  >
+                    <span>Countdown Timer</span>
+                    <span className="text-[10px] text-zinc-500">05:00</span>
                   </button>
                 </div>
               )}

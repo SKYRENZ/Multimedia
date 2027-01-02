@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react'
 import type {
   BackgroundFit,
+  CountdownTimerRuntime,
   FontFamily,
   FontWeight,
   HorizontalAlign,
@@ -9,11 +11,18 @@ import type {
 import { MIN_ELEMENT_SIZE } from '../store/slideStore'
 import { ColorControl } from './ColorControl'
 import { computeAutoFitFontSize, measureTextElementOverflow } from '../utils/textMeasure'
+import {
+  combineDurationSeconds,
+  formatCountdownMs,
+  splitDurationSeconds
+} from '../utils/countdownTimer'
 
 const FONT_FAMILIES: FontFamily[] = ['Arial', 'Georgia', 'Times New Roman', 'Verdana', 'Tahoma']
 
 interface ElementPropertiesSectionProps {
   elements: SlideElement[]
+  isSlideLive?: boolean
+  liveTimerRuntime?: CountdownTimerRuntime | null
   onUpdateElement: (id: string, patch: Partial<SlideElement>, recordHistory?: boolean) => void
   onUpdateBatch: (updates: Record<string, Partial<SlideElement>>, recordHistory?: boolean) => void
   onReorderLayer: (id: string, action: 'front' | 'forward' | 'backward' | 'back') => void
@@ -25,6 +34,8 @@ interface ElementPropertiesSectionProps {
 
 export function ElementPropertiesSection({
   elements,
+  isSlideLive = false,
+  liveTimerRuntime = null,
   onUpdateElement,
   onUpdateBatch,
   onReorderLayer,
@@ -33,6 +44,19 @@ export function ElementPropertiesSection({
   onDelete,
   onClearSelection
 }: ElementPropertiesSectionProps): React.JSX.Element {
+  const [tickedTimerMs, setTickedTimerMs] = useState<number | null>(null)
+  const activeTimerStatus = isSlideLive ? liveTimerRuntime?.status : null
+
+  useEffect(() => {
+    if (activeTimerStatus !== 'running' || !liveTimerRuntime) return
+    const anchorMs = liveTimerRuntime.remainingMs
+    const anchorPerf = performance.now()
+    const id = window.setInterval(() => {
+      setTickedTimerMs(Math.max(0, anchorMs - (performance.now() - anchorPerf)))
+    }, 100)
+    return () => window.clearInterval(id)
+  }, [activeTimerStatus, liveTimerRuntime])
+
   if (elements.length > 1) {
     const anyUnlocked = elements.some((e) => !e.locked)
     return (
@@ -436,6 +460,241 @@ export function ElementPropertiesSection({
           </div>
         </div>
       )}
+
+      {/* Timer Element Properties */}
+      {el.type === 'timer' &&
+        (() => {
+          const { hours, minutes, seconds } = splitDurationSeconds(el.durationSeconds)
+          const updateDuration = (h: number, m: number, s: number): void => {
+            onUpdateElement(el.id, { durationSeconds: combineDurationSeconds(h, m, s) }, true)
+          }
+          const isRunning = isSlideLive && liveTimerRuntime?.status === 'running'
+          const isPaused = isSlideLive && liveTimerRuntime?.status === 'paused'
+
+          return (
+            <div className="space-y-3 border-b border-zinc-800 pb-3">
+              <div className="grid grid-cols-3 gap-1.5">
+                <label className="space-y-1">
+                  <span className="block text-[10px] text-zinc-500">Hours</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={99}
+                    disabled={disabled}
+                    value={hours}
+                    onChange={(e) => updateDuration(Number(e.target.value) || 0, minutes, seconds)}
+                    className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 disabled:opacity-50"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="block text-[10px] text-zinc-500">Minutes</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={59}
+                    disabled={disabled}
+                    value={minutes}
+                    onChange={(e) => updateDuration(hours, Number(e.target.value) || 0, seconds)}
+                    className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 disabled:opacity-50"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="block text-[10px] text-zinc-500">Seconds</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={59}
+                    disabled={disabled}
+                    value={seconds}
+                    onChange={(e) => updateDuration(hours, minutes, Number(e.target.value) || 0)}
+                    className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 disabled:opacity-50"
+                  />
+                </label>
+              </div>
+
+              <div className="space-y-1.5 text-[11px] text-zinc-300">
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    disabled={disabled}
+                    checked={el.showHours}
+                    onChange={(e) => onUpdateElement(el.id, { showHours: e.target.checked }, true)}
+                    className="cursor-pointer accent-sky-500"
+                  />
+                  <span>Display as HH:MM:SS</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    disabled={disabled}
+                    checked={el.autoStartOnLive}
+                    onChange={(e) =>
+                      onUpdateElement(el.id, { autoStartOnLive: e.target.checked }, true)
+                    }
+                    className="cursor-pointer accent-sky-500"
+                  />
+                  <span>Auto-start when Go Live</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  aria-label="Timer font family"
+                  disabled={disabled}
+                  value={el.fontFamily}
+                  onChange={(e) =>
+                    onUpdateElement(el.id, { fontFamily: e.target.value as FontFamily }, true)
+                  }
+                  className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 disabled:opacity-50"
+                >
+                  {FONT_FAMILIES.map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  aria-label="Timer font size"
+                  type="number"
+                  min={20}
+                  max={280}
+                  disabled={disabled}
+                  value={el.fontSize}
+                  onChange={(e) => {
+                    const v = Number(e.target.value)
+                    if (!Number.isNaN(v)) {
+                      onUpdateElement(el.id, { fontSize: Math.min(280, Math.max(20, v)) }, true)
+                    }
+                  }}
+                  className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 disabled:opacity-50"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-2 gap-0.5 rounded border border-zinc-800 bg-zinc-950 p-0.5">
+                  {(['normal', 'bold'] as FontWeight[]).map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => onUpdateElement(el.id, { fontWeight: w }, true)}
+                      className={`cursor-pointer rounded py-1 text-[10px] disabled:opacity-40 ${
+                        el.fontWeight === w ? 'bg-sky-600 text-white' : 'text-zinc-400'
+                      }`}
+                    >
+                      {w === 'normal' ? 'Reg' : 'B'}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-3 gap-0.5 rounded border border-zinc-800 bg-zinc-950 p-0.5">
+                  {(['left', 'center', 'right'] as HorizontalAlign[]).map((a) => (
+                    <button
+                      key={a}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => onUpdateElement(el.id, { horizontalAlign: a }, true)}
+                      className={`cursor-pointer rounded py-1 text-[10px] uppercase disabled:opacity-40 ${
+                        el.horizontalAlign === a ? 'bg-sky-600 text-white' : 'text-zinc-400'
+                      }`}
+                    >
+                      {a[0]}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-3 gap-0.5 rounded border border-zinc-800 bg-zinc-950 p-0.5">
+                  {(['top', 'center', 'bottom'] as VerticalAlign[]).map((a) => (
+                    <button
+                      key={a}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => onUpdateElement(el.id, { verticalAlign: a }, true)}
+                      className={`cursor-pointer rounded py-1 text-[10px] uppercase disabled:opacity-40 ${
+                        el.verticalAlign === a ? 'bg-sky-600 text-white' : 'text-zinc-400'
+                      }`}
+                    >
+                      {a[0]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex-1">
+                  <ColorControl
+                    id="timer-element-text-color"
+                    label="Text Color"
+                    value={el.textColor}
+                    onChange={(hex) => onUpdateElement(el.id, { textColor: hex }, true)}
+                  />
+                </div>
+                <label className="mt-4 flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-300">
+                  <input
+                    type="checkbox"
+                    disabled={disabled}
+                    checked={el.textShadow}
+                    onChange={(e) => onUpdateElement(el.id, { textShadow: e.target.checked }, true)}
+                    className="accent-sky-500"
+                  />
+                  <span>Shadow</span>
+                </label>
+              </div>
+
+              <div className="space-y-1.5 rounded border border-zinc-800 bg-zinc-950/70 p-2.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-zinc-400">Live Controls</span>
+                  <span
+                    className={`font-semibold uppercase ${
+                      isRunning ? 'text-emerald-400' : isPaused ? 'text-amber-300' : 'text-zinc-500'
+                    }`}
+                  >
+                    {isSlideLive ? (liveTimerRuntime?.status ?? 'stopped') : 'Not Live'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {isRunning ? (
+                    <button
+                      type="button"
+                      disabled={!isSlideLive}
+                      onClick={() => void window.api.controlPresentationTimer('pause')}
+                      className="cursor-pointer rounded bg-amber-600/80 px-2 py-1 text-[11px] font-medium text-white hover:bg-amber-500 disabled:opacity-40"
+                    >
+                      Pause
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!isSlideLive}
+                      onClick={() =>
+                        void window.api.controlPresentationTimer(isPaused ? 'resume' : 'start')
+                      }
+                      className="cursor-pointer rounded bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
+                    >
+                      {isPaused ? 'Resume' : 'Start'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!isSlideLive}
+                    onClick={() => void window.api.controlPresentationTimer('reset')}
+                    className="cursor-pointer rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700 disabled:opacity-40"
+                  >
+                    Reset
+                  </button>
+                  <div className="flex items-center justify-center rounded border border-zinc-800 bg-zinc-900 font-mono text-[11px] text-zinc-300 tabular-nums">
+                    {formatCountdownMs(
+                      isRunning && tickedTimerMs !== null
+                        ? tickedTimerMs
+                        : isSlideLive && liveTimerRuntime
+                          ? liveTimerRuntime.remainingMs
+                          : el.durationSeconds * 1000,
+                      el.showHours
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )
+        })()}
 
       {/* Position, Size, Rotation, Opacity */}
       <div className="space-y-2.5 border-b border-zinc-800 pb-3">

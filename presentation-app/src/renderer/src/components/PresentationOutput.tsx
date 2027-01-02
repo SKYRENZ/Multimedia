@@ -366,6 +366,7 @@ export function PresentationOutput(): React.JSX.Element {
                 mode="output"
                 paused
                 scale={outputScale}
+                timerRuntime={state.timerRuntime}
                 disableVideo={!troubleshooting.videoBackgroundsEnabled}
               />
             </div>
@@ -396,6 +397,7 @@ export function PresentationOutput(): React.JSX.Element {
                 mode="output"
                 paused={state.outputMode === 'frozen'}
                 scale={outputScale}
+                timerRuntime={state.timerRuntime}
                 disableVideo={!troubleshooting.videoBackgroundsEnabled}
               />
             </div>
@@ -431,6 +433,7 @@ export function PresentationOutput(): React.JSX.Element {
                 mode="output"
                 layers="foreground"
                 scale={outputScale}
+                timerRuntime={state.timerRuntime}
               />
             </div>
           )}
@@ -460,6 +463,7 @@ export function PresentationOutput(): React.JSX.Element {
                 mode="output"
                 layers="foreground"
                 scale={outputScale}
+                timerRuntime={state.timerRuntime}
               />
             </div>
           )}

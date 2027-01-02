@@ -14,6 +14,7 @@ interface LayersPanelProps {
 function elementIcon(el: SlideElement): string {
   if (el.type === 'text') return 'T'
   if (el.type === 'image') return 'IMG'
+  if (el.type === 'timer') return 'TMR'
   return 'SHP'
 }
 

@@ -3,6 +3,7 @@ import { IPC_CHANNELS, type PresentationApi } from '../shared/ipc'
 import type {
   AppSettings,
   BibleDownloadProgress,
+  CountdownTimerAction,
   DeckTransferProgress,
   DiagnosticCategory,
   DiagnosticProgress,
@@ -21,6 +22,7 @@ import type {
   PresentationState,
   PresentationTroubleshootingConfig,
   SavePresentationInput,
+  SetStagePromptPayload,
   Slide,
   SlideStyle,
   Song,
@@ -55,6 +57,9 @@ const api: PresentationApi = {
   setOutputMode: (mode: OutputMode) =>
     ipcRenderer.invoke(IPC_CHANNELS.PRESENTATION_SET_OUTPUT_MODE, mode),
 
+  controlPresentationTimer: (action: CountdownTimerAction) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PRESENTATION_TIMER_CONTROL, action),
+
   getPresentationState: () => ipcRenderer.invoke(IPC_CHANNELS.PRESENTATION_GET_STATE),
 
   onPresentationStateChanged: (callback: (state: PresentationState) => void) => {
@@ -73,6 +78,11 @@ const api: PresentationApi = {
 
   syncStageDisplay: (payload: StageDisplaySyncPayload) =>
     ipcRenderer.invoke(IPC_CHANNELS.STAGE_DISPLAY_SYNC, payload),
+
+  setStagePrompt: (payload: SetStagePromptPayload) =>
+    ipcRenderer.invoke(IPC_CHANNELS.STAGE_DISPLAY_SET_PROMPT, payload),
+
+  clearStagePrompt: () => ipcRenderer.invoke(IPC_CHANNELS.STAGE_DISPLAY_CLEAR_PROMPT),
 
   getStageDisplayState: () => ipcRenderer.invoke(IPC_CHANNELS.STAGE_DISPLAY_GET_STATE),
 

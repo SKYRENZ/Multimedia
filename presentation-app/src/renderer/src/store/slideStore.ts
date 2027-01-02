@@ -15,7 +15,8 @@ import type {
   SlideType,
   Song,
   TextSlide,
-  TextSlideElement
+  TextSlideElement,
+  TimerSlideElement
 } from '@shared/types'
 import {
   SONG_ARTIST_ELEMENT_NAME,
@@ -24,6 +25,7 @@ import {
   isSongTitleSlide
 } from '../utils/songSlides'
 import { formatSongSectionSlideLabel } from '../utils/slideLabels'
+import { DEFAULT_COUNTDOWN_TIMER } from '../utils/countdownTimer'
 
 export const DEFAULT_SLIDE_TRANSITION: SlideTransition = {
   effect: 'fade',
@@ -209,6 +211,7 @@ interface SlideStoreState {
   addImageElement: (slideId: string, asset: MediaAsset) => ImageSlideElement | null
   addImageElementsBatch: (slideId: string, assets: MediaAsset[]) => void
   addShapeElement: (slideId: string, shapeType: ShapeType) => ShapeSlideElement | null
+  addTimerElement: (slideId: string, inheritedStyle?: SlideStyle) => TimerSlideElement | null
   updateElement: (
     slideId: string,
     elementId: string,
@@ -1336,6 +1339,49 @@ export const useSlideStore = create<SlideStoreState>((set, get) => ({
       borderColor: '#ffffff',
       borderWidth: shapeType === 'line' ? 0 : 4,
       borderRadius: shapeType === 'rounded-rectangle' ? 28 : 0
+    }
+    set((state) => ({
+      historyPast: [
+        ...state.historyPast.slice(-(MAX_ELEMENT_HISTORY - 1)),
+        cloneSlidesForHistory(state.slides)
+      ],
+      historyFuture: [],
+      slides: updateSlideElements(state.slides, slideId, (els) =>
+        normalizeElementZIndices([...els, element])
+      ),
+      selectedElementIds: [element.id],
+      editingElementId: null
+    }))
+    return element
+  },
+
+  addTimerElement: (slideId: string, inheritedStyle?: SlideStyle) => {
+    const slide = get().slides.find((s) => s.id === slideId)
+    if (!slide) return null
+    const style = inheritedStyle ?? get().presentationStyle
+    const element: TimerSlideElement = {
+      id: crypto.randomUUID(),
+      type: 'timer',
+      name: 'Countdown Timer',
+      x: 560,
+      y: 380,
+      width: 800,
+      height: 260,
+      rotation: 0,
+      zIndex: getNextZIndex(slide.elements),
+      locked: false,
+      visible: true,
+      opacity: 100,
+      durationSeconds: DEFAULT_COUNTDOWN_TIMER.durationSeconds,
+      showHours: DEFAULT_COUNTDOWN_TIMER.showHours,
+      autoStartOnLive: DEFAULT_COUNTDOWN_TIMER.autoStartOnLive,
+      fontFamily: style?.fontFamily ?? 'Arial',
+      fontSize: 140,
+      fontWeight: 'bold',
+      textColor: style?.textColor ?? '#FFFFFF',
+      horizontalAlign: 'center',
+      verticalAlign: 'center',
+      textShadow: style?.textShadow ?? true
     }
     set((state) => ({
       historyPast: [

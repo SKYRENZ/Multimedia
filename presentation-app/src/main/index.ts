@@ -28,6 +28,7 @@ import { debugManager } from './DebugManager'
 import { IPC_CHANNELS } from '../shared/ipc'
 import type {
   AppSettings,
+  CountdownTimerAction,
   LibraryImportMode,
   MacOSPresentationDiagnostics,
   MediaAssetPatch,
@@ -37,6 +38,7 @@ import type {
   OutputMode,
   PresentationTroubleshootingConfig,
   SavePresentationInput,
+  SetStagePromptPayload,
   Slide,
   SlideStyle,
   Song,
@@ -244,6 +246,13 @@ function registerIpcHandlers(): void {
     return presentationManager.setOutputMode(mode)
   })
 
+  ipcMain.handle(
+    IPC_CHANNELS.PRESENTATION_TIMER_CONTROL,
+    (_event, action: CountdownTimerAction) => {
+      return presentationManager.controlTimer(action)
+    }
+  )
+
   ipcMain.handle(IPC_CHANNELS.PRESENTATION_GET_STATE, () => {
     return presentationManager.getState()
   })
@@ -258,6 +267,17 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.STAGE_DISPLAY_SYNC, (_event, payload: StageDisplaySyncPayload) => {
     presentationManager.syncStageDisplay(payload)
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.STAGE_DISPLAY_SET_PROMPT,
+    (_event, payload: SetStagePromptPayload) => {
+      return presentationManager.setStagePrompt(payload)
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.STAGE_DISPLAY_CLEAR_PROMPT, () => {
+    return presentationManager.clearStagePrompt()
   })
 
   ipcMain.handle(IPC_CHANNELS.STAGE_DISPLAY_GET_STATE, () => {
