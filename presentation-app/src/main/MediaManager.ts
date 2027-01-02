@@ -1044,7 +1044,7 @@ export class MediaManager {
 
     try {
       const win = await this.getOrCreateProbeWindow()
-      const url = `stage-media://staging/${token}`
+      const url = `stage-media://probe/staging/${token}`
       const script = `
         new Promise((resolve) => {
           const timer = setTimeout(() => resolve({ ok: false, width: null, height: null, duration: null, thumbnailDataUrl: null, error: 'Media validation timed out.' }), ${PROBE_TIMEOUT_MS});
@@ -1262,6 +1262,12 @@ export class MediaManager {
 
       const kind = parsed.hostname
       if (kind === 'probe') {
+        const stagingMatch = parsed.pathname.match(/^\/staging\/([^/]+)$/)
+        if (stagingMatch && isValidUuidLike(stagingMatch[1])) {
+          const entry = this.stagingMap.get(stagingMatch[1])
+          if (!entry) return new Response('Not Found', { status: 404 })
+          return this.serveStreamedFile(request, entry.filePath, entry.mimeType)
+        }
         return new Response('<!doctype html><html><body></body></html>', {
           status: 200,
           headers: { 'Content-Type': 'text/html' }

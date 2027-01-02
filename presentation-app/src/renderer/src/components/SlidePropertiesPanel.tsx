@@ -1,5 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type {
+  CountdownTimerConfig,
+  CountdownTimerRuntime,
   FontFamily,
   FontWeight,
   HorizontalAlign,
@@ -22,6 +24,12 @@ import { ColorControl } from './ColorControl'
 import { ElementPropertiesSection } from './ElementPropertiesSection'
 import { LayersPanel } from './LayersPanel'
 import { InspectorMediaTab } from './InspectorMediaTab'
+import {
+  DEFAULT_COUNTDOWN_TIMER,
+  combineDurationSeconds,
+  formatCountdownMs,
+  splitDurationSeconds
+} from '../utils/countdownTimer'
 
 interface SlidePropertiesPanelProps {
   slide: Slide
@@ -62,7 +70,29 @@ export function SlidePropertiesPanel({
   const [contentOpen, setContentOpen] = useState(true)
   const [backgroundOpen, setBackgroundOpen] = useState(true)
   const [transitionsOpen, setTransitionsOpen] = useState(false)
+  const [timerOpen, setTimerOpen] = useState(true)
   const [previewPhase, setPreviewPhase] = useState<'idle' | 'start' | 'end'>('idle')
+  const [liveTimerRuntime, setLiveTimerRuntime] = useState<CountdownTimerRuntime | null>(null)
+  const [isSlideLive, setIsSlideLive] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    const sync = (st: {
+      isLive: boolean
+      activeSlide: Slide | null
+      timerRuntime?: CountdownTimerRuntime | null
+    }): void => {
+      if (!active) return
+      setIsSlideLive(st.isLive && st.activeSlide?.id === slide.id)
+      setLiveTimerRuntime(st.timerRuntime ?? null)
+    }
+    void window.api.getPresentationState().then(sync)
+    const unsub = window.api.onPresentationStateChanged(sync)
+    return () => {
+      active = false
+      unsub()
+    }
+  }, [slide.id])
 
   const selectedElementIds = useSlideStore((s) => s.selectedElementIds)
   const addImageElement = useSlideStore((s) => s.addImageElement)
@@ -198,6 +228,8 @@ export function SlidePropertiesPanel({
         ) : selectedElements.length > 0 ? (
           <ElementPropertiesSection
             elements={selectedElements}
+            isSlideLive={isSlideLive}
+            liveTimerRuntime={liveTimerRuntime}
             onUpdateElement={(id, patch, recordHistory) =>
               updateElement(slide.id, id, patch, recordHistory)
             }
@@ -212,6 +244,216 @@ export function SlidePropertiesPanel({
           />
         ) : (
           <>
+            {slide.type === 'text' && (
+              <div className="border-b border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setTimerOpen((prev) => !prev)}
+                  className="flex w-full cursor-pointer items-center justify-between px-3.5 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-zinc-300 hover:bg-zinc-800/40"
+                >
+                  <span>Countdown Timer</span>
+                  <span className="text-zinc-500">{timerOpen ? '▾' : '▸'}</span>
+                </button>
+                {timerOpen && (
+                  <div className="space-y-3 px-3.5 pb-4 text-xs text-zinc-300">
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(slide.timer?.enabled)}
+                        onChange={(e) => {
+                          const enabled = e.target.checked
+                          const nextTimer: CountdownTimerConfig = slide.timer
+                            ? { ...slide.timer, enabled }
+                            : { ...DEFAULT_COUNTDOWN_TIMER, enabled }
+                          onUpdateText({
+                            timer: nextTimer,
+                            ...(enabled
+                              ? {
+                                  text: formatCountdownMs(
+                                    nextTimer.durationSeconds * 1000,
+                                    nextTimer.showHours
+                                  )
+                                }
+                              : {})
+                          })
+                        }}
+                        className="cursor-pointer accent-sky-500"
+                      />
+                      <span>Enable Countdown Timer</span>
+                    </label>
+
+                    {slide.timer?.enabled &&
+                      (() => {
+                        const { hours, minutes, seconds } = splitDurationSeconds(
+                          slide.timer.durationSeconds
+                        )
+                        const updateDuration = (h: number, m: number, s: number): void => {
+                          const durationSeconds = combineDurationSeconds(h, m, s)
+                          const nextTimer: CountdownTimerConfig = {
+                            ...slide.timer!,
+                            durationSeconds
+                          }
+                          onUpdateText({
+                            timer: nextTimer,
+                            text: formatCountdownMs(durationSeconds * 1000, nextTimer.showHours)
+                          })
+                        }
+                        const runtimeForThis =
+                          isSlideLive && liveTimerRuntime?.slideId === slide.id
+                            ? liveTimerRuntime
+                            : null
+
+                        return (
+                          <>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              <label className="space-y-1">
+                                <span className="block text-[10px] text-zinc-500">Hours</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={99}
+                                  value={hours}
+                                  onChange={(e) =>
+                                    updateDuration(Number(e.target.value) || 0, minutes, seconds)
+                                  }
+                                  className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100"
+                                />
+                              </label>
+                              <label className="space-y-1">
+                                <span className="block text-[10px] text-zinc-500">Minutes</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={59}
+                                  value={minutes}
+                                  onChange={(e) =>
+                                    updateDuration(hours, Number(e.target.value) || 0, seconds)
+                                  }
+                                  className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100"
+                                />
+                              </label>
+                              <label className="space-y-1">
+                                <span className="block text-[10px] text-zinc-500">Seconds</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={59}
+                                  value={seconds}
+                                  onChange={(e) =>
+                                    updateDuration(hours, minutes, Number(e.target.value) || 0)
+                                  }
+                                  className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100"
+                                />
+                              </label>
+                            </div>
+
+                            <div className="space-y-1.5 text-[11px]">
+                              <label className="flex cursor-pointer items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={slide.timer.showHours}
+                                  onChange={(e) => {
+                                    const nextTimer: CountdownTimerConfig = {
+                                      ...slide.timer!,
+                                      showHours: e.target.checked
+                                    }
+                                    onUpdateText({
+                                      timer: nextTimer,
+                                      text: formatCountdownMs(
+                                        nextTimer.durationSeconds * 1000,
+                                        nextTimer.showHours
+                                      )
+                                    })
+                                  }}
+                                  className="cursor-pointer accent-sky-500"
+                                />
+                                <span>Display as HH:MM:SS</span>
+                              </label>
+                              <label className="flex cursor-pointer items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={slide.timer.autoStartOnLive}
+                                  onChange={(e) =>
+                                    onUpdateText({
+                                      timer: {
+                                        ...slide.timer!,
+                                        autoStartOnLive: e.target.checked
+                                      }
+                                    })
+                                  }
+                                  className="cursor-pointer accent-sky-500"
+                                />
+                                <span>Auto-start when Go Live</span>
+                              </label>
+                            </div>
+
+                            <div className="space-y-1.5 rounded border border-zinc-800 bg-zinc-950/70 p-2.5">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="text-zinc-400">Live Controls</span>
+                                <span
+                                  className={`font-semibold uppercase ${
+                                    runtimeForThis?.status === 'running'
+                                      ? 'text-emerald-400'
+                                      : runtimeForThis?.status === 'paused'
+                                        ? 'text-amber-300'
+                                        : 'text-zinc-500'
+                                  }`}
+                                >
+                                  {isSlideLive ? (runtimeForThis?.status ?? 'stopped') : 'Not Live'}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-3 gap-1.5">
+                                {runtimeForThis?.status === 'running' ? (
+                                  <button
+                                    type="button"
+                                    disabled={!isSlideLive}
+                                    onClick={() =>
+                                      void window.api.controlPresentationTimer('pause')
+                                    }
+                                    className="cursor-pointer rounded bg-amber-600/80 px-2 py-1 text-[11px] font-medium text-white hover:bg-amber-500 disabled:opacity-40"
+                                  >
+                                    Pause
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={!isSlideLive}
+                                    onClick={() =>
+                                      void window.api.controlPresentationTimer(
+                                        runtimeForThis?.status === 'paused' ? 'resume' : 'start'
+                                      )
+                                    }
+                                    className="cursor-pointer rounded bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
+                                  >
+                                    {runtimeForThis?.status === 'paused' ? 'Resume' : 'Start'}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={!isSlideLive}
+                                  onClick={() => void window.api.controlPresentationTimer('reset')}
+                                  className="cursor-pointer rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700 disabled:opacity-40"
+                                >
+                                  Reset
+                                </button>
+                                <div className="flex items-center justify-center rounded border border-zinc-800 bg-zinc-900 font-mono text-[11px] text-zinc-300 tabular-nums">
+                                  {formatCountdownMs(
+                                    runtimeForThis
+                                      ? runtimeForThis.remainingMs
+                                      : slide.timer.durationSeconds * 1000,
+                                    slide.timer.showHours
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </>
+                        )
+                      })()}
+                  </div>
+                )}
+              </div>
+            )}
+
             {(slide.type === 'text' || slide.type === 'bible') && (
               <div className="border-b border-zinc-800">
                 <button

@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { BibleVerse, OutputMode, Slide, Song, SongSection } from '@shared/types'
+import type {
+  BibleVerse,
+  CountdownTimerRuntime,
+  OutputMode,
+  Slide,
+  Song,
+  SongSection
+} from '@shared/types'
 import { useSongStore } from '../store/songStore'
 import { useBibleStore } from '../store/bibleStore'
 import { useThemeStore } from '../store/themeStore'
@@ -13,6 +20,7 @@ import {
   hasSameSlideBackground
 } from '../utils/slideTransitionUtils'
 import { SlideRenderer } from './SlideRenderer'
+import { StagePromptPanel } from './StagePromptPanel'
 
 interface LiveOperatorViewProps {
   liveSlide: Slide | null
@@ -120,6 +128,20 @@ export function LiveOperatorView({
   onSwitchToEditor
 }: LiveOperatorViewProps): React.JSX.Element {
   const songs = useSongStore((s) => s.songs)
+  const [liveTimerRuntime, setLiveTimerRuntime] = useState<CountdownTimerRuntime | null>(null)
+
+  useEffect(() => {
+    let active = true
+    const sync = (st: { timerRuntime?: CountdownTimerRuntime | null }): void => {
+      if (active) setLiveTimerRuntime(st.timerRuntime ?? null)
+    }
+    void window.api.getPresentationState().then(sync)
+    const unsub = window.api.onPresentationStateChanged(sync)
+    return () => {
+      active = false
+      unsub()
+    }
+  }, [])
   const defaultStyle = useThemeStore((s) => s.defaultStyle)
 
   const translations = useBibleStore((s) => s.translations)
@@ -139,7 +161,7 @@ export function LiveOperatorView({
   const [maximizedPanel, setMaximizedPanel] = useState<'none' | 'preview' | 'live'>('none')
   const [focusMode, setFocusMode] = useState(false)
   const [quickPanelOpen, setQuickPanelOpen] = useState(true)
-  const [quickTab, setQuickTab] = useState<'songs' | 'bible'>('songs')
+  const [quickTab, setQuickTab] = useState<'songs' | 'bible' | 'prompt'>('songs')
 
   // Quick Songs / Quick Bible state
   const [songQuery, setSongQuery] = useState('')
@@ -654,6 +676,7 @@ export function LiveOperatorView({
                             mode="preview"
                             paused={outputMode === 'frozen'}
                             scale={monitorScale}
+                            timerRuntime={isLive ? liveTimerRuntime : null}
                           />
                         </div>
                       )}
@@ -705,6 +728,7 @@ export function LiveOperatorView({
                             mode="preview"
                             layers="foreground"
                             scale={monitorScale}
+                            timerRuntime={isLive ? liveTimerRuntime : null}
                           />
                         </div>
                       )}
@@ -828,7 +852,7 @@ export function LiveOperatorView({
       {showQuickDock && (
         <aside className="flex w-72 shrink-0 flex-col border-l border-zinc-800 bg-zinc-900/70 xl:w-80">
           <div className="flex items-center justify-between border-b border-zinc-800 px-2.5 py-2">
-            <div className="grid flex-1 grid-cols-2 gap-1 rounded-md bg-zinc-950 p-0.5 text-xs">
+            <div className="grid flex-1 grid-cols-3 gap-1 rounded-md bg-zinc-950 p-0.5 text-[11px]">
               <button
                 type="button"
                 onClick={() => setQuickTab('songs')}
@@ -838,7 +862,7 @@ export function LiveOperatorView({
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                Songs ({songs.length})
+                Songs
               </button>
               <button
                 type="button"
@@ -851,6 +875,17 @@ export function LiveOperatorView({
               >
                 Bible
               </button>
+              <button
+                type="button"
+                onClick={() => setQuickTab('prompt')}
+                className={`cursor-pointer rounded py-1 font-medium transition-colors ${
+                  quickTab === 'prompt'
+                    ? 'bg-amber-600 text-white'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Prompt
+              </button>
             </div>
             <button
               type="button"
@@ -862,7 +897,9 @@ export function LiveOperatorView({
             </button>
           </div>
 
-          {quickTab === 'songs' ? (
+          {quickTab === 'prompt' ? (
+            <StagePromptPanel />
+          ) : quickTab === 'songs' ? (
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               <div className="border-b border-zinc-800 p-2.5">
                 <input

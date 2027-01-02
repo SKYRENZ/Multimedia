@@ -51,7 +51,8 @@ export function StageDisplayView(): React.JSX.Element {
     },
     nextSlide: null,
     currentReference: null,
-    clearBackgroundColor: '#000000'
+    clearBackgroundColor: '#000000',
+    prompt: null
   })
 
   useEffect(() => {
@@ -71,7 +72,7 @@ export function StageDisplayView(): React.JSX.Element {
     }
   }, [])
 
-  const { presentation, nextSlide, currentReference } = stageState
+  const { presentation, nextSlide, currentReference, prompt } = stageState
   const badge = getStatusBadge(presentation.isLive, presentation.outputMode)
   const currentSlide =
     presentation.outputMode === 'frozen'
@@ -96,6 +97,21 @@ export function StageDisplayView(): React.JSX.Element {
           {badge.label}
         </div>
       </header>
+
+      {prompt && (
+        <section
+          role="status"
+          aria-live="assertive"
+          className="mt-4 shrink-0 rounded-xl border-2 border-amber-400 bg-amber-500/20 px-6 py-4 text-center shadow-lg"
+        >
+          <div className="text-xs font-bold uppercase tracking-[0.2em] text-amber-300">
+            Stage Prompt
+          </div>
+          <p className="mt-1 break-words whitespace-pre-wrap text-2xl font-extrabold leading-tight text-white sm:text-3xl lg:text-4xl">
+            {prompt.message}
+          </p>
+        </section>
+      )}
 
       <div className="mt-6 grid min-h-0 flex-1 grid-cols-1 gap-6 lg:grid-cols-3">
         {/* CURRENT LIVE SLIDE */}

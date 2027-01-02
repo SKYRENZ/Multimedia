@@ -1,5 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { BackgroundFit, Slide, SlideElement, VerticalAlign } from '@shared/types'
+import type {
+  BackgroundFit,
+  CountdownTimerRuntime,
+  Slide,
+  SlideElement,
+  VerticalAlign
+} from '@shared/types'
+import { formatCountdownMs } from '../utils/countdownTimer'
 
 export type SlideRenderMode = 'preview' | 'thumbnail' | 'output'
 export type SlideRenderLayers = 'all' | 'background' | 'foreground'
@@ -22,6 +29,8 @@ interface SlideRendererProps {
   scale?: number
   /** Dev-only troubleshooting override: skips mounting <video> backgrounds when true. */
   disableVideo?: boolean
+  /** Authoritative timer state supplied by PresentationOutput in live output mode. */
+  timerRuntime?: CountdownTimerRuntime | null
   onScaleChange?: (scale: number) => void
   onOverflowChange?: (isOverflowing: boolean) => void
   onImageErrorChange?: (hasError: boolean) => void
@@ -86,6 +95,7 @@ export function SlideRenderer({
   className = '',
   scale: externalScale,
   disableVideo = false,
+  timerRuntime = null,
   onScaleChange,
   onOverflowChange,
   onImageErrorChange
@@ -97,6 +107,47 @@ export function SlideRenderer({
   const [measuredScale, setMeasuredScale] = useState<number | null>(null)
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null)
   const [erroredSrc, setErroredSrc] = useState<string | null>(null)
+  const [useFallbackFor, setUseFallbackFor] = useState<string | null>(null)
+  const [liveTimerMs, setLiveTimerMs] = useState<number | null>(null)
+
+  const timerEl = slide?.elements?.find((el) => el.type === 'timer' && el.visible)
+  const timerCfg =
+    timerEl && timerEl.type === 'timer'
+      ? {
+          durationSeconds: timerEl.durationSeconds,
+          showHours: timerEl.showHours
+        }
+      : slide?.type === 'text' && slide.timer?.enabled
+        ? {
+            durationSeconds: slide.timer.durationSeconds,
+            showHours: slide.timer.showHours
+          }
+        : null
+  const isTimerActiveForSlide = timerCfg !== null && timerRuntime?.slideId === slide?.id
+
+  // Monotonic ticking strictly when authoritative Live timerRuntime is supplied
+  // for this slide (output window & Live Output monitor), while running and not frozen.
+  // Editor Preview and Thumbnail modes never receive timerRuntime and never start.
+  const isTimerRunning = isTimerActiveForSlide && timerRuntime?.status === 'running' && !paused
+
+  useEffect(() => {
+    if (!isTimerRunning || !timerRuntime) return
+    const anchorMs = timerRuntime.remainingMs
+    const anchorPerf = performance.now()
+    const id = window.setInterval(() => {
+      setLiveTimerMs(Math.max(0, anchorMs - (performance.now() - anchorPerf)))
+    }, 100)
+    return () => window.clearInterval(id)
+  }, [isTimerRunning, timerRuntime])
+
+  const displayedTimerMs =
+    timerCfg === null
+      ? 0
+      : isTimerRunning && liveTimerMs !== null
+        ? liveTimerMs
+        : isTimerActiveForSlide && timerRuntime
+          ? timerRuntime.remainingMs
+          : timerCfg.durationSeconds * 1000
 
   const hasValidExternalScale =
     typeof externalScale === 'number' && Number.isFinite(externalScale) && externalScale > 0
@@ -145,22 +196,46 @@ export function SlideRenderer({
   }, [slide, onOverflowChange])
 
   const bgType = slide?.background.type
-  const pptxSrc =
+  const pptxPrimarySrc =
     slide?.type === 'blank' && slide.pptxSource
       ? `stage-media://${mode === 'thumbnail' ? 'pptx-thumb' : 'pptx'}/${slide.pptxSource.presentationId}/${slide.pptxSource.slideNumber}`
       : null
+  const pptxFallbackSrc =
+    slide?.type === 'blank' && slide.pptxSource && mode === 'thumbnail'
+      ? `stage-media://pptx/${slide.pptxSource.presentationId}/${slide.pptxSource.slideNumber}`
+      : null
   const mediaAssetId =
     bgType === 'image' || bgType === 'video' ? (slide?.background.imageAssetId ?? null) : null
-  const imageSrc =
-    pptxSrc ??
+  const imgPrimarySrc =
+    pptxPrimarySrc ??
     (bgType === 'image' && mediaAssetId
       ? `stage-media://${mode === 'thumbnail' ? 'thumb' : 'asset'}/${mediaAssetId}`
+      : bgType === 'video' && mediaAssetId && mode === 'thumbnail'
+        ? `stage-media://thumb/${mediaAssetId}`
+        : null)
+  const imgFallbackSrc =
+    pptxFallbackSrc ??
+    (bgType === 'image' && mediaAssetId && mode === 'thumbnail'
+      ? `stage-media://asset/${mediaAssetId}`
       : null)
+  const videoThumbSrc =
+    bgType === 'video' && mediaAssetId && mode === 'thumbnail'
+      ? `stage-media://thumb/${mediaAssetId}`
+      : null
+  const isVideoThumbFailed = videoThumbSrc !== null && erroredSrc === videoThumbSrc
+  const imageSrc =
+    imgPrimarySrc && useFallbackFor === imgPrimarySrc && imgFallbackSrc
+      ? imgFallbackSrc
+      : imgPrimarySrc
   const videoSrc =
     bgType === 'video' && mediaAssetId && mode !== 'thumbnail' && !disableVideo
       ? `stage-media://asset/${mediaAssetId}`
       : null
-  const activeMediaSrc = imageSrc ?? videoSrc
+  const videoPosterFallbackSrc =
+    bgType === 'video' && mediaAssetId && mode === 'thumbnail' && isVideoThumbFailed
+      ? `stage-media://asset/${mediaAssetId}#t=0.5`
+      : null
+  const activeMediaSrc = videoPosterFallbackSrc ?? imageSrc ?? videoSrc
 
   useLayoutEffect(() => {
     if (!imageSrc) return
@@ -227,21 +302,26 @@ export function SlideRenderer({
         }}
         data-slide-scale={effectiveScale !== null ? effectiveScale.toFixed(6) : 'unmeasured'}
       >
-        {/* Layer 2A: Background Image */}
-        {renderBackground && imageSrc && !isMediaErrored && (
+        {/* Layer 2A: Background Image (also renders static poster frames for video backgrounds in thumbnails) */}
+        {renderBackground && imageSrc && !isMediaErrored && !isVideoThumbFailed && (
           <img
             ref={bgImageRef}
             key={imageSrc}
             src={imageSrc}
             alt=""
             draggable={false}
+            loading={mode === 'thumbnail' ? 'lazy' : undefined}
             decoding={mode === 'output' ? 'sync' : 'async'}
             onLoad={() => {
               setLoadedSrc(imageSrc)
               if (erroredSrc === imageSrc) setErroredSrc(null)
             }}
             onError={() => {
-              setErroredSrc(imageSrc)
+              if (imgPrimarySrc && imgFallbackSrc && imageSrc === imgPrimarySrc) {
+                setUseFallbackFor(imgPrimarySrc)
+              } else {
+                setErroredSrc(imageSrc)
+              }
             }}
             style={{
               position: 'absolute',
@@ -253,6 +333,53 @@ export function SlideRenderer({
               pointerEvents: 'none'
             }}
           />
+        )}
+
+        {/* Layer 2A-fallback: Muted non-playing video poster frame if cached video thumbnail is unavailable */}
+        {renderBackground && videoPosterFallbackSrc && !isMediaErrored && (
+          <video
+            key={videoPosterFallbackSrc}
+            src={videoPosterFallbackSrc}
+            muted
+            preload="metadata"
+            playsInline
+            onLoadedData={() => {
+              setLoadedSrc(videoPosterFallbackSrc)
+              if (erroredSrc === videoPosterFallbackSrc) setErroredSrc(null)
+            }}
+            onError={() => {
+              setErroredSrc(videoPosterFallbackSrc)
+            }}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: mapObjectFit(background.fit),
+              opacity: isMediaLoaded ? background.imageOpacity / 100 : 0,
+              pointerEvents: 'none'
+            }}
+          />
+        )}
+
+        {/* Missing-asset placeholder in thumbnails/previews when media cannot be resolved */}
+        {renderBackground && isMediaErrored && mode !== 'output' && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: 'rgba(24, 24, 27, 0.72)',
+              color: '#fca5a5',
+              fontSize: '64px',
+              fontWeight: 600,
+              pointerEvents: 'none'
+            }}
+          >
+            Missing Media
+          </div>
         )}
 
         {/* Layer 2B: Background Video (streamed in preview/output; lightweight badge in thumbnails) */}
@@ -354,22 +481,25 @@ export function SlideRenderer({
                 textShadow: slide.textShadow ? '0 4px 16px rgba(0,0,0,0.85)' : 'none',
                 textAlign: slide.horizontalAlign,
                 whiteSpace: 'pre-wrap',
-                overflowWrap: 'break-word'
+                overflowWrap: 'break-word',
+                fontVariantNumeric: slide.timer?.enabled ? 'tabular-nums' : undefined
               }}
             >
-              {(slide.paragraphSpacing ?? 0) > 0
-                ? slide.text.split(/\n{2,}/).map((para, idx, arr) => (
-                    <div
-                      key={idx}
-                      style={{
-                        marginBottom:
-                          idx < arr.length - 1 ? `${slide.paragraphSpacing}px` : undefined
-                      }}
-                    >
-                      {para}
-                    </div>
-                  ))
-                : slide.text}
+              {slide.timer?.enabled
+                ? formatCountdownMs(displayedTimerMs, slide.timer.showHours)
+                : (slide.paragraphSpacing ?? 0) > 0
+                  ? slide.text.split(/\n{2,}/).map((para, idx, arr) => (
+                      <div
+                        key={idx}
+                        style={{
+                          marginBottom:
+                            idx < arr.length - 1 ? `${slide.paragraphSpacing}px` : undefined
+                        }}
+                      >
+                        {para}
+                      </div>
+                    ))
+                  : slide.text}
             </div>
           </div>
         ) : renderForeground && slide.type === 'bible' ? (
@@ -496,6 +626,45 @@ export function SlideRenderer({
                         {el.text}
                       </div>
                     )}
+                  </div>
+                )
+              }
+
+              if (el.type === 'timer') {
+                const displayMs =
+                  isTimerRunning && liveTimerMs !== null
+                    ? liveTimerMs
+                    : isTimerActiveForSlide && timerRuntime
+                      ? timerRuntime.remainingMs
+                      : el.durationSeconds * 1000
+                return (
+                  <div
+                    key={el.id}
+                    style={{
+                      ...baseStyle,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: mapVerticalAlign(el.verticalAlign),
+                      padding: '12px 16px',
+                      overflow: 'hidden'
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: '100%',
+                        color: el.textColor,
+                        fontFamily: mapFontFamilyWithFallback(el.fontFamily),
+                        fontSize: `${el.fontSize}px`,
+                        fontWeight: el.fontWeight,
+                        lineHeight: 1.1,
+                        textShadow: el.textShadow ? '0 4px 16px rgba(0,0,0,0.85)' : 'none',
+                        textAlign: el.horizontalAlign,
+                        fontVariantNumeric: 'tabular-nums',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      {formatCountdownMs(displayMs, el.showHours)}
+                    </div>
                   </div>
                 )
               }

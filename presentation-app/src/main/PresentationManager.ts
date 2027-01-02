@@ -1,8 +1,11 @@
 import { app, BrowserWindow } from 'electron'
+import { randomUUID } from 'crypto'
 import { join } from 'path'
 import type { DisplayManager } from './DisplayManager'
 import { debugManager } from './DebugManager'
 import type {
+  CountdownTimerAction,
+  CountdownTimerRuntime,
   DisplayBounds,
   DisplayInfo,
   OutputMode,
@@ -11,9 +14,11 @@ import type {
   PresentationProcessErrorEntry,
   PresentationState,
   PresentationWindowDiagnostics,
+  SetStagePromptPayload,
   Slide,
   StageDisplayState,
-  StageDisplaySyncPayload
+  StageDisplaySyncPayload,
+  StagePrompt
 } from '../shared/types'
 import { IPC_CHANNELS } from '../shared/ipc'
 
@@ -34,9 +39,13 @@ export class PresentationManager {
   private revision = 0
   private nextSlide: Slide | null = null
   private currentReference: string | null = null
+  private stagePrompt: StagePrompt | null = null
+  private stagePromptTimer: ReturnType<typeof setTimeout> | null = null
   private fullscreenStrategy: PresentationFullscreenStrategy = 'borderless'
   private rendererErrors: PresentationProcessErrorEntry[] = []
   private gpuErrors: PresentationProcessErrorEntry[] = []
+  private timerRuntime: CountdownTimerRuntime | null = null
+  private timerPerfAnchor: number | null = null
   private state: PresentationState = {
     isLive: false,
     displayId: null,
@@ -61,7 +70,138 @@ export class PresentationManager {
   }
 
   public getState(): PresentationState {
-    return { ...this.state }
+    return {
+      ...this.state,
+      timerRuntime: this.getCurrentTimerSnapshot()
+    }
+  }
+
+  private getCurrentTimerSnapshot(): CountdownTimerRuntime | null {
+    if (!this.timerRuntime) return null
+    if (this.timerRuntime.status === 'running' && this.timerPerfAnchor !== null) {
+      const elapsed = Math.max(0, performance.now() - this.timerPerfAnchor)
+      const remainingMs = Math.max(0, this.timerRuntime.remainingMs - elapsed)
+      if (remainingMs <= 0) {
+        this.timerRuntime = {
+          ...this.timerRuntime,
+          status: 'stopped',
+          remainingMs: 0,
+          updatedAt: Date.now()
+        }
+        this.timerPerfAnchor = null
+      } else {
+        return {
+          ...this.timerRuntime,
+          remainingMs,
+          updatedAt: Date.now()
+        }
+      }
+    }
+    return { ...this.timerRuntime }
+  }
+
+  private findTimerConfig(slide: Slide | null): {
+    durationSeconds: number
+    autoStartOnLive: boolean
+  } | null {
+    if (!slide) return null
+    const timerEl = slide.elements?.find((el) => el.type === 'timer' && el.visible)
+    if (timerEl && timerEl.type === 'timer') {
+      return {
+        durationSeconds: timerEl.durationSeconds,
+        autoStartOnLive: timerEl.autoStartOnLive
+      }
+    }
+    if (slide.type === 'text' && slide.timer?.enabled) {
+      return {
+        durationSeconds: slide.timer.durationSeconds,
+        autoStartOnLive: slide.timer.autoStartOnLive
+      }
+    }
+    return null
+  }
+
+  private syncTimerForActiveSlide(slide: Slide | null): void {
+    const cfg = this.findTimerConfig(slide)
+    if (!slide || !cfg) {
+      this.timerRuntime = null
+      this.timerPerfAnchor = null
+      return
+    }
+    // Preserve running/paused timer state when updating the same slide (e.g. styling edits)
+    if (this.timerRuntime && this.timerRuntime.slideId === slide.id) {
+      if (this.timerRuntime.status === 'stopped') {
+        const nextDurationMs = Math.max(0, Math.floor(cfg.durationSeconds * 1000))
+        if (this.timerRuntime.remainingMs !== nextDurationMs) {
+          this.timerRuntime = {
+            ...this.timerRuntime,
+            remainingMs: nextDurationMs,
+            updatedAt: Date.now()
+          }
+        }
+      }
+      return
+    }
+    const durationMs = Math.max(0, Math.floor(cfg.durationSeconds * 1000))
+    const autoStart = cfg.autoStartOnLive && durationMs > 0
+    this.timerRuntime = {
+      slideId: slide.id,
+      status: autoStart ? 'running' : 'stopped',
+      remainingMs: durationMs,
+      updatedAt: Date.now()
+    }
+    this.timerPerfAnchor = autoStart ? performance.now() : null
+  }
+
+  public controlTimer(action: CountdownTimerAction): PresentationState {
+    const active = this.state.activeSlide
+    const cfg = this.findTimerConfig(active)
+    if (!this.state.isLive || !active || !cfg) {
+      return this.getState()
+    }
+
+    const durationMs = Math.max(0, Math.floor(cfg.durationSeconds * 1000))
+    const current = this.getCurrentTimerSnapshot() ?? {
+      slideId: active.id,
+      status: 'stopped' as const,
+      remainingMs: durationMs,
+      updatedAt: Date.now()
+    }
+
+    if (action === 'reset') {
+      this.timerRuntime = {
+        slideId: active.id,
+        status: 'stopped',
+        remainingMs: durationMs,
+        updatedAt: Date.now()
+      }
+      this.timerPerfAnchor = null
+    } else if (action === 'start' || action === 'resume') {
+      const baseMs = current.remainingMs > 0 ? current.remainingMs : durationMs
+      this.timerRuntime = {
+        slideId: active.id,
+        status: baseMs > 0 ? 'running' : 'stopped',
+        remainingMs: baseMs,
+        updatedAt: Date.now()
+      }
+      this.timerPerfAnchor = baseMs > 0 ? performance.now() : null
+    } else if (action === 'pause') {
+      this.timerRuntime = {
+        slideId: active.id,
+        status: current.remainingMs > 0 ? 'paused' : 'stopped',
+        remainingMs: current.remainingMs,
+        updatedAt: Date.now()
+      }
+      this.timerPerfAnchor = null
+    }
+
+    this.revision += 1
+    this.state = {
+      ...this.state,
+      revision: this.revision
+    }
+    this.broadcastState()
+    return this.getState()
   }
 
   public getFullscreenStrategy(): PresentationFullscreenStrategy {
@@ -150,12 +290,79 @@ export class PresentationManager {
   }
 
   public getStageDisplayState(): StageDisplayState {
+    if (this.stagePrompt?.expiresAt && Date.now() >= this.stagePrompt.expiresAt) {
+      this.clearPromptTimer()
+      this.stagePrompt = null
+    }
     return {
       presentation: this.getState(),
       nextSlide: this.nextSlide,
       currentReference: this.currentReference,
-      clearBackgroundColor: this.state.clearBackgroundColor
+      clearBackgroundColor: this.state.clearBackgroundColor,
+      prompt: this.stagePrompt ? { ...this.stagePrompt } : null
     }
+  }
+
+  private clearPromptTimer(): void {
+    if (this.stagePromptTimer) {
+      clearTimeout(this.stagePromptTimer)
+      this.stagePromptTimer = null
+    }
+  }
+
+  public setStagePrompt(payload: SetStagePromptPayload): StageDisplayState {
+    const trimmed = typeof payload?.message === 'string' ? payload.message.trim() : ''
+    if (!trimmed) {
+      return this.clearStagePrompt()
+    }
+
+    const dismissSec =
+      typeof payload.autoDismissSeconds === 'number' &&
+      Number.isFinite(payload.autoDismissSeconds) &&
+      payload.autoDismissSeconds > 0
+        ? Math.min(3600, Math.round(payload.autoDismissSeconds))
+        : null
+
+    // Prevent accidental duplicate sends when the same prompt is already active without a new timer
+    if (
+      this.stagePrompt &&
+      this.stagePrompt.message === trimmed &&
+      dismissSec === null &&
+      this.stagePrompt.expiresAt === null
+    ) {
+      return this.getStageDisplayState()
+    }
+
+    this.clearPromptTimer()
+    const now = Date.now()
+    const expiresAt = dismissSec !== null ? now + dismissSec * 1000 : null
+    this.stagePrompt = {
+      id: randomUUID(),
+      message: trimmed.slice(0, 500),
+      sentAt: now,
+      expiresAt
+    }
+
+    if (dismissSec !== null) {
+      this.stagePromptTimer = setTimeout(() => {
+        this.stagePromptTimer = null
+        this.stagePrompt = null
+        this.broadcastStageDisplay()
+      }, dismissSec * 1000)
+    }
+
+    this.broadcastStageDisplay()
+    return this.getStageDisplayState()
+  }
+
+  public clearStagePrompt(): StageDisplayState {
+    this.clearPromptTimer()
+    if (this.stagePrompt === null) {
+      return this.getStageDisplayState()
+    }
+    this.stagePrompt = null
+    this.broadcastStageDisplay()
+    return this.getStageDisplayState()
   }
 
   public setClearBackgroundColor(color: string): void {
@@ -196,6 +403,7 @@ export class PresentationManager {
       }
     }
 
+    this.syncTimerForActiveSlide(targetSlide)
     this.revision += 1
     this.state = {
       ...this.state,
@@ -259,6 +467,9 @@ export class PresentationManager {
 
     // While frozen, activeSlide updates for operator/Stage Display,
     // while frozenSlide preserves the exact frame on the projector.
+    if (this.state.outputMode !== 'frozen') {
+      this.syncTimerForActiveSlide(slide)
+    }
     this.revision += 1
     this.state = {
       ...this.state,
@@ -400,6 +611,8 @@ export class PresentationManager {
       return this.getState()
     }
 
+    this.timerRuntime = null
+    this.timerPerfAnchor = null
     this.revision += 1
     this.state = {
       ...this.state,
@@ -418,6 +631,7 @@ export class PresentationManager {
   }
 
   public dispose(): void {
+    this.clearPromptTimer()
     if (this.unsubscribeDisplays) {
       this.unsubscribeDisplays()
       this.unsubscribeDisplays = null

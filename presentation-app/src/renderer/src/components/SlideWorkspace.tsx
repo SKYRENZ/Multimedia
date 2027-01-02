@@ -62,6 +62,7 @@ export function SlideWorkspace({
   const addTextElement = useSlideStore((s) => s.addTextElement)
   const addImageElement = useSlideStore((s) => s.addImageElement)
   const addShapeElement = useSlideStore((s) => s.addShapeElement)
+  const addTimerElement = useSlideStore((s) => s.addTimerElement)
   const duplicateSelectedElements = useSlideStore((s) => s.duplicateSelectedElements)
   const deleteSelectedElements = useSlideStore((s) => s.deleteSelectedElements)
   const undo = useSlideStore((s) => s.undo)
@@ -319,6 +320,11 @@ export function SlideWorkspace({
         onAddShape={(shapeType) => {
           if (selectedSlide) {
             addShapeElement(selectedSlide.id, shapeType)
+          }
+        }}
+        onAddTimer={() => {
+          if (selectedSlide) {
+            addTimerElement(selectedSlide.id, presentationStyle ?? defaultStyle)
           }
         }}
         onDuplicate={() => {

@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type {
   DeckTransferProgress,
   SavedPresentationMeta,
-  SavedPresentationRecord
+  SavedPresentationRecord,
+  Slide
 } from '@shared/types'
 import { usePresentationLibraryStore } from '../store/presentationLibraryStore'
 import { useMediaStore } from '../store/mediaStore'
@@ -54,6 +55,8 @@ export function PresentationLibraryView({
   const [sortBy, setSortBy] = useState<SortKey>('updated')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [inspectedRecord, setInspectedRecord] = useState<SavedPresentationRecord | null>(null)
+  const [coverSlides, setCoverSlides] = useState<Record<string, Slide | null>>({})
+  const requestedCoversRef = useRef<Set<string>>(new Set())
   const [contextMenu, setContextMenu] = useState<{
     id: string
     x: number
@@ -100,6 +103,10 @@ export function PresentationLibraryView({
       if (cancelled) return
       if (res.ok && res.record) {
         setInspectedRecord(res.record)
+        const firstSlide = res.record.slides[0] ?? null
+        setCoverSlides((prev) =>
+          prev[selectedId] === firstSlide ? prev : { ...prev, [selectedId]: firstSlide }
+        )
       } else {
         setInspectedRecord(null)
         if (res.error) setActionError(res.error)
@@ -145,6 +152,37 @@ export function PresentationLibraryView({
       return b.updatedAt - a.updatedAt
     })
   }, [presentations, filter, searchQuery, sortBy])
+
+  // Load the real first slide for each visible card so Library covers always
+  // reflect current media/backgrounds via SlideRenderer (instead of stale saved PNGs).
+  useEffect(() => {
+    let cancelled = false
+    const pending = filteredPresentations.filter((item) => {
+      const key = `${item.id}:${item.updatedAt}`
+      return item.slideCount > 0 && !requestedCoversRef.current.has(key)
+    })
+    if (pending.length === 0) return
+
+    const loadCovers = async (): Promise<void> => {
+      for (const item of pending) {
+        if (cancelled) return
+        const key = `${item.id}:${item.updatedAt}`
+        if (requestedCoversRef.current.has(key)) continue
+        const res = await loadSavedPresentationRecord(item.id)
+        if (cancelled) return
+        if (res.ok && res.record) {
+          requestedCoversRef.current.add(key)
+          const firstSlide = res.record.slides[0] ?? null
+          setCoverSlides((prev) => ({ ...prev, [item.id]: firstSlide }))
+        }
+      }
+    }
+    void loadCovers()
+
+    return () => {
+      cancelled = true
+    }
+  }, [filteredPresentations, loadSavedPresentationRecord])
 
   const handleOpenById = async (id: string): Promise<void> => {
     setActionError(null)
@@ -396,7 +434,13 @@ export function PresentationLibraryView({
                     }`}
                   >
                     <div className="relative aspect-video w-full overflow-hidden bg-zinc-950">
-                      {item.hasThumbnail ? (
+                      {coverSlides[item.id] ? (
+                        <SlideRenderer
+                          slide={coverSlides[item.id]}
+                          mode="thumbnail"
+                          className="h-full w-full"
+                        />
+                      ) : item.hasThumbnail ? (
                         <img
                           src={`stage-media://library-thumb/${item.id}?t=${item.updatedAt}`}
                           alt={item.name}

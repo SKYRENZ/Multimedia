@@ -13,6 +13,7 @@ import type {
   BibleSearchHit,
   BibleStorageInfo,
   BibleTranslationMeta,
+  CountdownTimerAction,
   DeckArchivePreview,
   DeckExportResult,
   DeckImportResult,
@@ -59,6 +60,7 @@ import type {
   PresentationTroubleshootingConfig,
   SavePresentationInput,
   SaveSongResult,
+  SetStagePromptPayload,
   Slide,
   SlideStyle,
   Song,
@@ -84,11 +86,14 @@ export const IPC_CHANNELS = {
   PRESENTATION_STOP: 'presentation:stop',
   PRESENTATION_UPDATE_SLIDE: 'presentation:update-slide',
   PRESENTATION_SET_OUTPUT_MODE: 'presentation:set-output-mode',
+  PRESENTATION_TIMER_CONTROL: 'presentation:timer-control',
   PRESENTATION_GET_STATE: 'presentation:get-state',
   PRESENTATION_STATE_CHANGED: 'presentation:state-changed',
   STAGE_DISPLAY_OPEN: 'stage-display:open',
   STAGE_DISPLAY_CLOSE: 'stage-display:close',
   STAGE_DISPLAY_SYNC: 'stage-display:sync',
+  STAGE_DISPLAY_SET_PROMPT: 'stage-display:set-prompt',
+  STAGE_DISPLAY_CLEAR_PROMPT: 'stage-display:clear-prompt',
   STAGE_DISPLAY_GET_STATE: 'stage-display:get-state',
   STAGE_DISPLAY_STATE_CHANGED: 'stage-display:state-changed',
   SETTINGS_GET: 'settings:get',
@@ -210,11 +215,14 @@ export interface PresentationApi {
   stopPresentation: () => Promise<PresentationState>
   updateLiveSlide: (slide: Slide | null) => Promise<PresentationState>
   setOutputMode: (mode: OutputMode) => Promise<PresentationState>
+  controlPresentationTimer: (action: CountdownTimerAction) => Promise<PresentationState>
   getPresentationState: () => Promise<PresentationState>
   onPresentationStateChanged: (callback: (state: PresentationState) => void) => () => void
   openStageDisplay: () => Promise<void>
   closeStageDisplay: () => Promise<void>
   syncStageDisplay: (payload: StageDisplaySyncPayload) => Promise<void>
+  setStagePrompt: (payload: SetStagePromptPayload) => Promise<StageDisplayState>
+  clearStagePrompt: () => Promise<StageDisplayState>
   getStageDisplayState: () => Promise<StageDisplayState>
   onStageDisplayStateChanged: (callback: (state: StageDisplayState) => void) => () => void
   getSettings: () => Promise<AppSettings>
